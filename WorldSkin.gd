@@ -1,3 +1,4 @@
+@tool
 class_name WorldSkin
 extends Node2D
 

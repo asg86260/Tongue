@@ -63,6 +63,8 @@ func _ready() -> void:
 	if Engine.is_editor_hint():
 		_build_interior()   # show the interior walls while painting levels too
 		_shade_back_layers()
+		_build_skins()      # editor shows the real 8px art; sources ghost to 15%
+		_watch_layers()     # repaint -> skin rebuilds after a short debounce
 		return   # tilemaps and marker gizmos render themselves in the editor
 	_shade_back_layers()
 	var m := get_node("Markers")
@@ -96,20 +98,49 @@ const SKINNED := {   # solid layer -> [sheet path, foliage props?]
 
 func _build_skins() -> void:
 	for lname in SKINNED:
-		var solid := get_node_or_null(lname) as TileMapLayer
-		if not solid:
-			continue
-		var back := get_node_or_null(lname + "Back") as TileMapLayer
-		var skin: WorldSkin = WorldSkinScript.new()
-		skin.name = lname + "Skin"
-		skin.sheet = load(SKINNED[lname][0])
-		skin.with_props = SKINNED[lname][1]
-		add_child(skin)
-		skin.build(solid, back, BACK_MOD.get(lname + "Back", Color.WHITE))
-		solid.self_modulate.a = 0.0   # hide source art; collision stays live
-		if back:
-			back.self_modulate.a = 0.0
-		_skins[solid.get_instance_id()] = skin
+		_build_skin(lname)
+
+func _build_skin(lname: String) -> void:
+	var solid := get_node_or_null(lname) as TileMapLayer
+	if not solid:
+		return
+	var old := get_node_or_null(lname + "Skin")
+	if old:
+		old.free()   # editor rebuild after repaint
+	var back := get_node_or_null(lname + "Back") as TileMapLayer
+	var skin: WorldSkin = WorldSkinScript.new()
+	skin.name = lname + "Skin"
+	skin.sheet = load(SKINNED[lname][0])
+	skin.with_props = SKINNED[lname][1]
+	add_child(skin)   # editor: not owned -> never saved into World.tscn
+	skin.build(solid, back, BACK_MOD.get(lname + "Back", Color.WHITE))
+	# hide source art (collision stays live); in the editor keep a ghost so
+	# the paint cursor/cells stay visible on the layer you're editing
+	var ghost := 0.15 if Engine.is_editor_hint() else 0.0
+	if solid.self_modulate.a != ghost:   # guarded: writing may re-fire `changed`
+		solid.self_modulate.a = ghost
+	if back and back.self_modulate.a != ghost:
+		back.self_modulate.a = ghost
+	_skins[solid.get_instance_id()] = skin
+
+# editor live-refresh: TileMapLayer.changed fires while painting; debounce it
+var _reskin_pending := {}
+
+func _watch_layers() -> void:
+	for lname in SKINNED:
+		for n in [lname, lname + "Back"]:
+			var tl := get_node_or_null(n) as TileMapLayer
+			if tl and tl.has_signal("changed"):
+				tl.changed.connect(_queue_reskin.bind(lname))
+
+func _queue_reskin(lname: String) -> void:
+	if _reskin_pending.get(lname, false):
+		return
+	_reskin_pending[lname] = true
+	var t := get_tree().create_timer(0.6)
+	t.timeout.connect(func():
+		_reskin_pending[lname] = false
+		_build_skin(lname))
 
 # Fill wall-face openings with a dark interior, drawn behind every tile layer.
 # A cell reads as "inside the wall" when it sits in a narrow horizontal gap
