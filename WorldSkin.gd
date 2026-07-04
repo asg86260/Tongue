@@ -17,6 +17,7 @@ const PROPS_SHEET := preload("res://assets/tiles/woods_props.png")
 const PropsMap := preload("res://assets/tiles/woods_props_map.gd")
 
 var sheet: Texture2D = preload("res://assets/tiles/woods8.png")
+var back_sheet: Texture2D = null   # muted-lip variant for the no-collision wall mass
 var with_props := true   # Woods-style foliage; off for biomes without prop art yet
 
 const N := 1
@@ -49,11 +50,11 @@ var _back_skin: TileMapLayer
 var _solid_grid := {}   # Vector2i (8px cell) -> true, painted cells only (no nubs)
 var _back_grid := {}
 
-func _make_tileset() -> TileSet:
+func _make_tileset(tex: Texture2D) -> TileSet:
 	var ts := TileSet.new()
 	ts.tile_size = Vector2i(8, 8)
 	var src := TileSetAtlasSource.new()
-	src.texture = sheet
+	src.texture = tex
 	src.texture_region_size = Vector2i(8, 8)
 	for mask in Map.TILE_FOR_MASK:
 		for at in Map.TILE_FOR_MASK[mask]:
@@ -70,15 +71,14 @@ func _make_tileset() -> TileSet:
 func build(solid_src: TileMapLayer, back_src: TileMapLayer, back_modulate: Color) -> void:
 	_solid_src = solid_src
 	_back_src = back_src
-	var ts := _make_tileset()
 	if back_src:
 		_back_grid = _grid_from(back_src)
-		_back_skin = _make_layer("BackSkin", back_src, ts)
+		_back_skin = _make_layer("BackSkin", back_src, _make_tileset(back_sheet if back_sheet else sheet))
 		_back_skin.modulate = back_modulate
 		_paint_all(_back_skin, _back_grid)
 	if solid_src:
 		_solid_grid = _grid_from(solid_src)
-		_solid_skin = _make_layer("SolidSkin", solid_src, ts)
+		_solid_skin = _make_layer("SolidSkin", solid_src, _make_tileset(sheet))
 		_paint_all(_solid_skin, _solid_grid)
 		if with_props:
 			_scatter_props(back_modulate)

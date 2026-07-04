@@ -87,9 +87,9 @@ func _ready() -> void:
 # Biomes convert as their 8px families land (§8 rollout); the rest keep their
 # painted tile art. Runtime-only: in the editor you paint on the collision
 # layers and see their own art.
-const SKINNED := {   # solid layer -> [sheet path, foliage props?]
-	"Woods": ["res://assets/tiles/woods8.png", true],
-	"Ruins": ["res://assets/tiles/ruins8.png", false],
+const SKINNED := {   # solid layer -> [sheet path, back sheet (muted lip), foliage props?]
+	"Woods": ["res://assets/tiles/woods8.png", "res://assets/tiles/woods8_back.png", true],
+	"Ruins": ["res://assets/tiles/ruins8.png", "res://assets/tiles/ruins8_back.png", false],
 }
 
 func _build_skins() -> void:
@@ -101,7 +101,8 @@ func _build_skins() -> void:
 		var skin: WorldSkin = WorldSkinScript.new()
 		skin.name = lname + "Skin"
 		skin.sheet = load(SKINNED[lname][0])
-		skin.with_props = SKINNED[lname][1]
+		skin.back_sheet = load(SKINNED[lname][1])
+		skin.with_props = SKINNED[lname][2]
 		add_child(skin)
 		skin.build(solid, back, BACK_MOD.get(lname + "Back", Color.WHITE))
 		solid.self_modulate.a = 0.0   # hide source art; collision stays live

@@ -39,6 +39,9 @@ BIOMES = {
     "woods": dict(
         infill=BLACKPLUM, crust=PLUM, border=MAUVE,
         lip=("grass", G_LITE, G_MID, G_DEEP), motif=None,
+        # back-layer lip: muted dark moss — wall mass has NO collision, so its
+        # tops must not read as standable bright grass
+        back_lip=("grass", G_MID2, G_DEEP, PLUM),
         deco=("flower", "stone"),
         sky=(SKYB, ICE, PALE), props=True,
         # RUINS16-equivalent doc: WOODS16 lives in palettes/woods.gpl
@@ -46,6 +49,7 @@ BIOMES = {
     "ruins": dict(
         infill=BLACKPLUM, crust=WINE, border=WINE_M,
         lip=("stone", PALE, FOG, MAUVE), motif="brick",
+        back_lip=("stone", MAUVE, PLUM, BLACKPLUM),
         deco=("shard", "rubble"),
         sky=(NAVY, MAUVE, FOG), props=False,
     ),
@@ -203,8 +207,12 @@ def n_variants(full_mask):
     # straight top edge (only N open) is the most-seen tile: 4 variants
     return 4 if full_mask == TOP_EDGE else 2
 
-def build_sheet(biome):
-    pal = BIOMES[biome]
+def build_sheet(biome, back=False):
+    pal = dict(BIOMES[biome])
+    suffix = ""
+    if back:
+        pal["lip"] = pal["back_lip"]
+        suffix = "_back"
     tiles = {}       # (mask, variant) -> tile
     coords = {}      # (mask, variant) -> (col, row) in the sheet
     deco_keys = []   # decorated top-edge (mask, variant) keys, excluded from normal picks
@@ -229,9 +237,10 @@ def build_sheet(biome):
         coords[(mask, v)] = (i % cols, i // cols)
         if deco: deco_keys.append((mask, v))
         sheet.alpha_composite(tile, ((i % cols) * E, (i // cols) * E))
-    sheet.save(f"{OUT}\\{biome}_tiles8.png")
-    sheet.resize((sheet.width * 6, sheet.height * 6), Image.NEAREST).save(f"{OUT}\\{biome}_tiles8_preview.png")
-    print(f"{biome} sheet: {len(entries)} tiles ({cols}x{rows})")
+    sheet.save(f"{OUT}\\{biome}_tiles8{suffix}.png")
+    if not back:
+        sheet.resize((sheet.width * 6, sheet.height * 6), Image.NEAREST).save(f"{OUT}\\{biome}_tiles8_preview.png")
+    print(f"{biome}{suffix} sheet: {len(entries)} tiles ({cols}x{rows})")
     return tiles, coords, deco_keys
 
 def emit_map(coords, deco_keys):
@@ -270,7 +279,8 @@ def emit_map(coords, deco_keys):
 
 def emit_sheet(biome):
     shutil.copyfile(f"{OUT}\\{biome}_tiles8.png", f"{ASSETS}\\{biome}8.png")
-    print(f"emitted {ASSETS}\\{biome}8.png")
+    shutil.copyfile(f"{OUT}\\{biome}_tiles8_back.png", f"{ASSETS}\\{biome}8_back.png")
+    print(f"emitted {ASSETS}\\{biome}8.png (+_back)")
 
 # ---- props (Phase 3): same grammar as terrain — flat dark mass, detail only
 # on the TOP silhouette, WOODS16 only. Trees/bushes are flat G_DEEP canopies
@@ -514,6 +524,7 @@ if __name__ == "__main__":
     emitted_map = False
     for biome in BIOMES:
         tiles, coords, deco_keys = build_sheet(biome)
+        build_sheet(biome, back=True)
         assembly(biome, tiles, deco_keys)
         if "--emit-map" in sys.argv:
             emit_sheet(biome)

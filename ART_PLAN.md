@@ -303,6 +303,23 @@ Demo needs Woods + Ruins gorgeous (game-vision memory). For each biome:
   vista recedes) — revisit if the P-look wants punchier skies. NEXT: user
   judge both biomes in motion; then Cliffs/Peak palettes (§8 starting
   points), Ruins arch props, or §7 hand-polish.
+- 2026-07-04 (later): **Collision eval + level naturalization.**
+  Eval: terrain = full 16px squares, player = frictionless r18 circle w/
+  CCD — sound; lip alignment correct (surface line = collision top, bumps
+  overhang); skin nubs are sides/bottoms-only so no false landings; corner
+  notches leave <3px invisible corners (frictionless circle slides off).
+  One real mismatch found+fixed: no-collision *Back* wall tops drew bright
+  standable-looking lips → per-biome `<biome>8_back.png` sheets with muted
+  lips (Woods dark moss, Ruins grey slab); WorldSkin `back_sheet` param.
+  Naturalization: `tools/naturalize_world.gd` (headless, edits World.tscn,
+  git = undo) sprouts 16px cells: SOLID layers only under existing mass
+  (cell above solid → never a new standable top; guards: ≥4 air below
+  bellies, ≥3-wide gaps kept, ≥2 cells from every marker) — Woods +22,
+  Ruins +9; BACK layers freer wall-face bumps — WoodsBack +30, RuinsBack
+  +76. Gotcha: back fill overlaps solid cells spatially, so solid sprouts
+  must check emptiness against solid-union only, not back mass. Crumble
+  probe still PASS. Rerunning the tool adds more (rates in the file);
+  keepout was 3, dropped to 2 or ~50 anchors blanket the map.
 
 ## 10. Command cheat sheet
 
