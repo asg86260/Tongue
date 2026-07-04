@@ -18,7 +18,7 @@ const SOLID_LAYERS := ["Woods", "Ruins", "Cliffs", "Peak", "Castle", "Storm", "I
 # of the tower seen through punched openings, so holes read as depth, not sky
 const INTERIOR_COL := [
 	Color(0.10, 0.09, 0.13),   # Woods
-	Color(0.16, 0.07, 0.08),   # Ruins
+	Color(0.14, 0.09, 0.13),   # Ruins — dark wine (RUINS16 family)
 	Color(0.13, 0.07, 0.06),   # Cliffs
 	Color(0.12, 0.07, 0.06),   # Peak
 	Color(0.14, 0.06, 0.08),   # Castle
@@ -45,7 +45,7 @@ var _skins := {}                   # solid layer instance_id -> WorldSkin
 # platforms pop off the wall without flattening the fill art
 const BACK_MOD := {
 	"WoodsBack":  Color(0.80, 0.80, 0.85),
-	"RuinsBack":  Color(0.78, 0.72, 0.76),
+	"RuinsBack":  Color(0.76, 0.70, 0.78),   # cool wine dim (RUINS16 rollout)
 	"CliffsBack": Color(0.78, 0.74, 0.72),
 	"PeakBack":   Color(0.80, 0.75, 0.72),
 	"CastleBack": Color(0.78, 0.72, 0.76),
@@ -84,22 +84,30 @@ func _ready() -> void:
 	_build_skins()
 
 # Generated 8px visual skin over the collision tilemaps (ART_PLAN.md Phase 2).
-# Woods only for now; other biomes keep their painted tile art until their
-# 8px families exist (§8 rollout). Runtime-only: in the editor you paint on
-# the collision layers and see their own art.
+# Biomes convert as their 8px families land (§8 rollout); the rest keep their
+# painted tile art. Runtime-only: in the editor you paint on the collision
+# layers and see their own art.
+const SKINNED := {   # solid layer -> [sheet path, foliage props?]
+	"Woods": ["res://assets/tiles/woods8.png", true],
+	"Ruins": ["res://assets/tiles/ruins8.png", false],
+}
+
 func _build_skins() -> void:
-	var solid := get_node_or_null("Woods") as TileMapLayer
-	if not solid:
-		return
-	var back := get_node_or_null("WoodsBack") as TileMapLayer
-	var skin: WorldSkin = WorldSkinScript.new()
-	skin.name = "WoodsSkin"
-	add_child(skin)
-	skin.build(solid, back, BACK_MOD.get("WoodsBack", Color.WHITE))
-	solid.self_modulate.a = 0.0   # hide source art; collision stays live
-	if back:
-		back.self_modulate.a = 0.0
-	_skins[solid.get_instance_id()] = skin
+	for lname in SKINNED:
+		var solid := get_node_or_null(lname) as TileMapLayer
+		if not solid:
+			continue
+		var back := get_node_or_null(lname + "Back") as TileMapLayer
+		var skin: WorldSkin = WorldSkinScript.new()
+		skin.name = lname + "Skin"
+		skin.sheet = load(SKINNED[lname][0])
+		skin.with_props = SKINNED[lname][1]
+		add_child(skin)
+		skin.build(solid, back, BACK_MOD.get(lname + "Back", Color.WHITE))
+		solid.self_modulate.a = 0.0   # hide source art; collision stays live
+		if back:
+			back.self_modulate.a = 0.0
+		_skins[solid.get_instance_id()] = skin
 
 # Fill wall-face openings with a dark interior, drawn behind every tile layer.
 # A cell reads as "inside the wall" when it sits in a narrow horizontal gap

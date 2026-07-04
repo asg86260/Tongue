@@ -1,0 +1,22 @@
+GIMP Palette
+Name: Tongue Ruins 16
+Columns: 8
+# Ruins biome palette - strict subset of Resurrect 64
+# wine/dusk masonry + amber accents, greens minimal (moss only)
+
+ 46  34  47	blackplum
+ 62  53  70	plum
+ 98  85 101	mauve
+ 69  41  63	wine
+117  60  84	wine_m
+162  75 111	wine_b
+107  62 117	dusk
+ 50  51  83	navy
+150 108 108	rust
+171 148 122	tan
+155 171 178	fog
+199 220 208	pale
+249 194  43	amber
+251 185  84	gold
+ 22  90  76	g_deep
+105  79  98	brown

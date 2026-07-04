@@ -2,6 +2,7 @@
 # Mask bits: N=1 S=2 W=4 E=8 NW=16 NE=32 SW=64 SE=128 (bit set = neighbor SOLID).
 # Non-interior masks always carry all diagonal bits (diagonals only matter
 # for interior inner-corner tiles). Values = variant atlas coords.
+# Shared by every biome's 8px sheet (same layout, different palette).
 class_name Woods8Map
 
 const NUB_RATE_SIDE := 0.15

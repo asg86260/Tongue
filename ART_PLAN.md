@@ -283,6 +283,26 @@ Demo needs Woods + Ruins gorgeous (game-vision memory). For each biome:
   are on the 8px system — Woods-visible effects are fireflies/god rays
   (already exempt/amber). NEXT: user judges the slice in motion (lips may
   need 4px grass), then hand-polish handoff (§7) or Ruins rollout (§8).
+- 2026-07-04 (night): **Ruins rollout (§8) done.** RUINS16 picked →
+  `mockups/palettes/ruins.gpl` (wine/dusk masonry 45293f/753c54/a24b6f/6b3e75
+  + navy/fog/pale + amber/gold accents, greens = moss 165a4c only).
+  woods_tiles8.py is now biome-parameterized (BIOMES dict: palette roles,
+  lip material, motif, deco pair) and generates BOTH sheets + assemblies;
+  layout identical across biomes so `woods8_map.gd` is shared. Ruins:
+  stone-slab lip (PALE/FOG/MAUVE, chipped edges + sparse moss, no blades),
+  signature motif = broken brick courses in the crust (infill mortar +
+  ~30% raised WINE_M brick faces — needed the light faces to read at
+  distance), deco = amber shard / rubble. Mock gate passed
+  (`mockups/ruins_tiles8_assembly.png`; first pass failed: DUSK sky band
+  too loud → NAVY/MAUVE/FOG, brick motif invisible → raised faces).
+  WorldSkin got `sheet`/`with_props` params; World.gd `SKINNED` const maps
+  layer→sheet (Woods w/ props, Ruins w/o — Ruins props TBD: broken arches
+  as sprites?). INTERIOR_COL[1] + BACK_MOD.RuinsBack retuned to wine.
+  In-game verified via `--shot --warp=0` (grips/banner read fine on the
+  masonry). Note: the 42% haze wash in Game.gd mutes backdrops (by design,
+  vista recedes) — revisit if the P-look wants punchier skies. NEXT: user
+  judge both biomes in motion; then Cliffs/Peak palettes (§8 starting
+  points), Ruins arch props, or §7 hand-polish.
 
 ## 10. Command cheat sheet
 

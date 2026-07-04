@@ -1,15 +1,15 @@
-# Woods 8px Celeste-recipe autotile family (P_celeste spec).
-# Grammar: flat BLACKPLUM infill; PLUM crust as a ~4px band measured from each
-# open face (so thin shelves keep dark cores); broken 1px MAUVE border on
-# side/bottom edges; grass lip ONLY on up-facing edges (top rows of the tile
-# are transparent + bumps so the lip overhangs the surface); corner notch
-# pixels baked in (bigger notches on 3-open "nub" cells so lone nubs read as
-# lumps, not teeth). Outputs a Godot-ready sheet where each tile's position
-# encodes its neighbor bitmask, plus straight-edge variants and 2 decorated
-# top variants (flower/stone, picked at paint time ~8%).
+# Biome 8px Celeste-recipe autotile families (P_celeste spec, ART_PLAN.md).
+# Grammar (all biomes): flat dark infill; crust as a ~4px band measured from
+# each open face (thin shelves keep dark cores); broken 1px border on
+# side/bottom silhouettes; a lip ONLY on up-facing edges (top rows transparent
+# + bumps so the lip overhangs); corner notches (bigger on 3-open nub cells).
+# Per biome: one strict 16-color Resurrect-64 subset, one signature motif,
+# its own lip material (Woods grass / Ruins pale stone slabs + brick crust).
+# Every biome shares the SHEET LAYOUT, so assets/tiles/woods8_map.gd serves
+# them all (mask -> atlas coords).
 #
-# --emit-map: also copies the sheet to assets/tiles/woods8.png and writes
-# assets/tiles/woods8_map.gd (mask -> atlas coords) for WorldSkin.gd.
+# --emit-map: copies sheets to assets/tiles/<biome>8.png and writes the shared
+# woods8_map.gd + woods_props_map.gd for WorldSkin.gd.
 import random
 import shutil
 import sys
@@ -26,10 +26,32 @@ NUB_RATE_BOTTOM = 0.10
 DECO_RATE = 0.08
 
 def hx(s): return tuple(int(s[i:i+2], 16) for i in (0, 2, 4))
+# Resurrect-64 picks (verbatim)
 BLACKPLUM = hx("2e222f"); PLUM = hx("3e3546"); MAUVE = hx("625565")
 G_DEEP = hx("165a4c"); G_MID = hx("1ebc73"); G_LITE = hx("91db69")
-SKYB = hx("4d9be6"); ICE = hx("8fd3ff"); PALE = hx("c7dcd0")
-AMBER = hx("f9c22b"); BROWN = hx("694f62"); G_MID2 = hx("239063")
+SKYB = hx("4d9be6"); ICE = hx("8fd3ff"); PALE = hx("c7dcd0"); FOG = hx("9babb2")
+AMBER = hx("f9c22b"); GOLD = hx("fbb954"); BROWN = hx("694f62"); G_MID2 = hx("239063")
+WINE = hx("45293f"); WINE_M = hx("753c54"); WINE_B = hx("a24b6f"); DUSK = hx("6b3e75")
+NAVY = hx("323353"); RUST = hx("966c6c"); TAN = hx("ab947a")
+
+# lip = (style, hi, mid, shadow); deco = two decorated-top-variant names
+BIOMES = {
+    "woods": dict(
+        infill=BLACKPLUM, crust=PLUM, border=MAUVE,
+        lip=("grass", G_LITE, G_MID, G_DEEP), motif=None,
+        deco=("flower", "stone"),
+        sky=(SKYB, ICE, PALE), props=True,
+        # RUINS16-equivalent doc: WOODS16 lives in palettes/woods.gpl
+    ),
+    "ruins": dict(
+        infill=BLACKPLUM, crust=WINE, border=WINE_M,
+        lip=("stone", PALE, FOG, MAUVE), motif="brick",
+        deco=("shard", "rubble"),
+        sky=(NAVY, MAUVE, FOG), props=False,
+    ),
+}
+# RUINS16 (palettes/ruins.gpl): 2e222f 3e3546 625565 45293f 753c54 a24b6f
+# 6b3e75 323353 966c6c ab947a 9babb2 c7dcd0 f9c22b fbb954 165a4c 694f62
 
 # neighbor flags
 N, S, W_, E_ = 1, 2, 4, 8
@@ -38,9 +60,59 @@ SIDES_ALL = N | S | W_ | E_
 DIAGS_ALL = NW | NE | SW | SE
 TOP_EDGE = S | W_ | E_ | DIAGS_ALL  # only N open: the most-seen tile
 
-def draw_tile(mask_bits, seed, deco=None):
+def _brick_motif(t, pal, seed):
+    """signature Ruins motif: broken masonry courses inside crust pixels only —
+    mortar lines in infill-dark plus occasional raised brick faces in WINE_M
+    so the coursing reads at distance"""
+    rng = random.Random(seed ^ 0xBEEF)
+    px = t.load()
+    crust = pal["crust"] + (255,)
+    mortar = pal["infill"] + (255,)
+    face = WINE_M + (255,)
+    # decide per-brick which faces are "raised" (lighter) — brick = 4x4 cell
+    raised = {}
+    for y in range(E):
+        for x in range(E):
+            if px[x, y] != crust:
+                continue
+            course = y % 4 == 3                       # horizontal mortar line
+            joint = (x + (y // 4) * 4) % 8 == 0       # staggered vertical joint
+            if course and rng.random() < 0.75:
+                px[x, y] = mortar
+            elif joint and rng.random() < 0.6:
+                px[x, y] = mortar
+            else:
+                bk = (x // 4, y // 4)
+                if bk not in raised:
+                    raised[bk] = rng.random() < 0.30
+                if raised[bk]:
+                    px[x, y] = face
+
+def _lip(d, rng, pal, x0, x1):
+    style, hi, mid, sh = pal["lip"]
+    d.rectangle([x0, 2, x1, 2], fill=hi)
+    d.rectangle([x0, 3, x1, 4], fill=mid)
+    d.rectangle([x0, 5, x1, 5], fill=sh)
+    if style == "grass":
+        for bx in range(x0, x1 + 1):
+            if rng.random() < 0.5:
+                bh = rng.choice([1, 1, 2])
+                d.rectangle([bx, 2 - bh, bx, 1], fill=hi if bh == 1 else mid)
+    else:  # stone: chipped slab edges + sparse moss, no blades
+        bx = x0
+        while bx <= x1 - 1:
+            if rng.random() < 0.35:                   # slab chip, 2px wide
+                d.rectangle([bx, 1, bx + 1, 1], fill=hi)
+                bx += 3
+            else:
+                bx += 2
+        if rng.random() < 0.30:                       # minimal moss accent
+            mx = rng.randint(x0, x1 - 1)
+            d.point([(mx, 1), (mx + 1, 1)], fill=G_DEEP)
+
+def draw_tile(mask_bits, seed, pal, deco=None):
     """mask_bits: which neighbors are SOLID (N/S/W/E sides + diagonals).
-    deco: None | 'flower' | 'stone' (top-edge tiles only)."""
+    deco: decorated-top-variant name (biome-specific) or None."""
     rng = random.Random(seed)
     t = Image.new("RGBA", (E, E), (0, 0, 0, 0))
     d = ImageDraw.Draw(t)
@@ -49,40 +121,35 @@ def draw_tile(mask_bits, seed, deco=None):
     open_top = not n
     y0 = 2 if open_top else 0  # top rows transparent when lip overhangs
     # flat dark infill first; crust ONLY within CRUST px of each open face.
-    # This keeps dark cores on thin shelves (the mock's MinFilter-erosion look).
-    d.rectangle([0, y0, E - 1, E - 1], fill=BLACKPLUM)
-    if not w: d.rectangle([0, y0, CRUST - 1, E - 1], fill=PLUM)
-    if not e: d.rectangle([E - CRUST, y0, E - 1, E - 1], fill=PLUM)
-    if not s: d.rectangle([0, E - CRUST, E - 1, E - 1], fill=PLUM)
-    if open_top: d.rectangle([0, y0, E - 1, y0 + CRUST - 1], fill=PLUM)
+    d.rectangle([0, y0, E - 1, E - 1], fill=pal["infill"])
+    if not w: d.rectangle([0, y0, CRUST - 1, E - 1], fill=pal["crust"])
+    if not e: d.rectangle([E - CRUST, y0, E - 1, E - 1], fill=pal["crust"])
+    if not s: d.rectangle([0, E - CRUST, E - 1, E - 1], fill=pal["crust"])
+    if open_top: d.rectangle([0, y0, E - 1, y0 + CRUST - 1], fill=pal["crust"])
     if interior:
         # inner corners: if a diagonal is open, show a crust bite + border pixel
         for bit, (cx, cy) in ((NW, (0, 0)), (NE, (E - 1, 0)), (SW, (0, E - 1)), (SE, (E - 1, E - 1))):
             if not (mask_bits & bit):
-                d.rectangle([max(0, cx - 1), max(0, cy - 1), min(E - 1, cx + 1), min(E - 1, cy + 1)], fill=PLUM)
-                d.point([(cx, cy)], fill=MAUVE)
+                d.rectangle([max(0, cx - 1), max(0, cy - 1), min(E - 1, cx + 1), min(E - 1, cy + 1)], fill=pal["crust"])
+                d.point([(cx, cy)], fill=pal["border"])
         return t
-    # side/bottom borders: broken 1px MAUVE
+    if pal["motif"] == "brick":
+        _brick_motif(t, pal, seed)
+    # side/bottom borders: broken 1px
     def border_col(x):
         for y in range(y0, E):
-            if rng.random() < 0.85: d.point([(x, y)], fill=MAUVE)
+            if rng.random() < 0.85: d.point([(x, y)], fill=pal["border"])
     def border_row(y):
         for x in range(E):
-            if rng.random() < 0.85: d.point([(x, y)], fill=MAUVE)
+            if rng.random() < 0.85: d.point([(x, y)], fill=pal["border"])
     if not w: border_col(0)
     if not e: border_col(E - 1)
     if not s: border_row(E - 1)
-    # grass lip on up-facing edge
+    # lip on up-facing edge
     if open_top:
         x0 = 1 if not w else 0
         x1 = E - 2 if not e else E - 1
-        d.rectangle([x0, 2, x1, 2], fill=G_LITE)
-        d.rectangle([x0, 3, x1, 4], fill=G_MID)
-        d.rectangle([x0, 5, x1, 5], fill=G_DEEP)
-        for bx in range(x0, x1 + 1):
-            if rng.random() < 0.5:
-                bh = rng.choice([1, 1, 2])
-                d.rectangle([bx, 2 - bh, bx, 1], fill=G_LITE if bh == 1 else G_MID)
+        _lip(d, rng, pal, x0, x1)
         if deco == "flower":  # 2px pale petals + 1px amber core above the lip
             bx = rng.randrange(max(x0 + 1, 2), min(x1 - 1, E - 3))
             d.point([(bx - 1, 1), (bx + 1, 1)], fill=PALE)
@@ -91,6 +158,14 @@ def draw_tile(mask_bits, seed, deco=None):
         elif deco == "stone":  # 2px mauve pebble sitting on the lip
             bx = rng.randrange(max(x0 + 1, 2), min(x1 - 1, E - 3))
             d.point([(bx, 1), (bx + 1, 1)], fill=MAUVE)
+        elif deco == "shard":  # glinting amber fragment in the rubble
+            bx = rng.randrange(max(x0 + 1, 2), min(x1 - 1, E - 3))
+            d.point([(bx, 1)], fill=AMBER)
+            d.point([(bx + 1, 1)], fill=GOLD)
+        elif deco == "rubble":  # tumbled masonry chunk
+            bx = rng.randrange(max(x0 + 1, 2), min(x1 - 1, E - 3))
+            d.point([(bx, 1), (bx + 1, 1)], fill=RUST)
+            d.point([(bx, 0)], fill=TAN)
     # corner notches: knock out silhouette corner pixels (rounding).
     # Cells with 3 open sides are lone nubs — notch ALL outer corners harder
     # (2px along each edge) so they read as lumps, not teeth.
@@ -128,7 +203,8 @@ def n_variants(full_mask):
     # straight top edge (only N open) is the most-seen tile: 4 variants
     return 4 if full_mask == TOP_EDGE else 2
 
-def build_sheet():
+def build_sheet(biome):
+    pal = BIOMES[biome]
     tiles = {}       # (mask, variant) -> tile
     coords = {}      # (mask, variant) -> (col, row) in the sheet
     deco_keys = []   # decorated top-edge (mask, variant) keys, excluded from normal picks
@@ -140,27 +216,27 @@ def build_sheet():
             entries.append((full, v, None))
     # decorated top variants (paint-time pick, ~DECO_RATE)
     base_v = n_variants(TOP_EDGE)
-    entries.append((TOP_EDGE, base_v, "flower"))
-    entries.append((TOP_EDGE, base_v + 1, "stone"))
+    entries.append((TOP_EDGE, base_v, pal["deco"][0]))
+    entries.append((TOP_EDGE, base_v + 1, pal["deco"][1]))
     for mask in INTERIOR_EXTRA:
         entries.append((mask, 0, None))
     cols = 12
     rows = (len(entries) + cols - 1) // cols
     sheet = Image.new("RGBA", (cols * E, rows * E), (0, 0, 0, 0))
     for i, (mask, v, deco) in enumerate(entries):
-        tile = draw_tile(mask, seed=mask * 10 + v, deco=deco)
+        tile = draw_tile(mask, seed=mask * 10 + v, pal=pal, deco=deco)
         tiles[(mask, v)] = tile
         coords[(mask, v)] = (i % cols, i // cols)
         if deco: deco_keys.append((mask, v))
         sheet.alpha_composite(tile, ((i % cols) * E, (i // cols) * E))
-    sheet.save(f"{OUT}\\woods_tiles8.png")
-    sheet.resize((sheet.width * 6, sheet.height * 6), Image.NEAREST).save(f"{OUT}\\woods_tiles8_preview.png")
-    print(f"sheet: {len(entries)} tiles ({cols}x{rows})")
+    sheet.save(f"{OUT}\\{biome}_tiles8.png")
+    sheet.resize((sheet.width * 6, sheet.height * 6), Image.NEAREST).save(f"{OUT}\\{biome}_tiles8_preview.png")
+    print(f"{biome} sheet: {len(entries)} tiles ({cols}x{rows})")
     return tiles, coords, deco_keys
 
 def emit_map(coords, deco_keys):
-    """Copy sheet into the project + write the mask->atlas-coords GDScript map."""
-    shutil.copyfile(f"{OUT}\\woods_tiles8.png", f"{ASSETS}\\woods8.png")
+    """Write the shared mask->atlas-coords GDScript map (layout is identical
+    across biomes; sheets are copied separately in emit_sheet)."""
     by_mask = {}
     for (mask, v), (c, r) in sorted(coords.items(), key=lambda kv: (kv[0][0], kv[0][1])):
         if (mask, v) in deco_keys: continue
@@ -170,6 +246,7 @@ def emit_map(coords, deco_keys):
         "# Mask bits: N=1 S=2 W=4 E=8 NW=16 NE=32 SW=64 SE=128 (bit set = neighbor SOLID).",
         "# Non-interior masks always carry all diagonal bits (diagonals only matter",
         "# for interior inner-corner tiles). Values = variant atlas coords.",
+        "# Shared by every biome's 8px sheet (same layout, different palette).",
         "class_name Woods8Map",
         "",
         f"const NUB_RATE_SIDE := {NUB_RATE_SIDE}",
@@ -189,7 +266,11 @@ def emit_map(coords, deco_keys):
     lines.append("")
     with open(f"{ASSETS}\\woods8_map.gd", "w", newline="\n", encoding="utf-8") as f:
         f.write("\n".join(lines))
-    print(f"emitted {ASSETS}\\woods8.png + woods8_map.gd ({len(by_mask)} masks)")
+    print(f"emitted {ASSETS}\\woods8_map.gd ({len(by_mask)} masks)")
+
+def emit_sheet(biome):
+    shutil.copyfile(f"{OUT}\\{biome}_tiles8.png", f"{ASSETS}\\{biome}8.png")
+    print(f"emitted {ASSETS}\\{biome}8.png")
 
 # ---- props (Phase 3): same grammar as terrain — flat dark mass, detail only
 # on the TOP silhouette, WOODS16 only. Trees/bushes are flat G_DEEP canopies
@@ -346,8 +427,9 @@ def emit_props_map(regions):
         f.write("\n".join(lines))
     print(f"emitted {ASSETS}\\woods_props.png + woods_props_map.gd")
 
-def assembly(tiles, deco_keys):
+def assembly(biome, tiles, deco_keys):
     """Simulate autotiling over a sample map with contour nubs (paint-time geometry)."""
+    pal = BIOMES[biome]
     rng = random.Random(9)
     CW, CH = 56, 30  # cells (8px) -> 448x240
     g = [[False] * CW for _ in range(CH)]
@@ -374,9 +456,10 @@ def assembly(tiles, deco_keys):
         if 0 <= c < CW and 0 <= r < CH: g[r][c] = True
     img = Image.new("RGBA", (CW * E, CH * E))
     d = ImageDraw.Draw(img)
-    d.rectangle([0, 0, CW * E, 10 * E], fill=SKYB)
-    d.rectangle([0, 10 * E, CW * E, 20 * E], fill=ICE)
-    d.rectangle([0, 20 * E, CW * E, CH * E], fill=PALE)
+    sky = pal["sky"]
+    d.rectangle([0, 0, CW * E, 10 * E], fill=sky[0])
+    d.rectangle([0, 10 * E, CW * E, 20 * E], fill=sky[1])
+    d.rectangle([0, 20 * E, CW * E, CH * E], fill=sky[2])
     for r in range(CH):
         for c in range(CW):
             if not g[r][c]: continue
@@ -401,34 +484,41 @@ def assembly(tiles, deco_keys):
                     vs = [v for (mm, v) in tiles if mm == full and (mm, v) not in deco_keys]
                     tile = tiles[(full, rng.choice(vs))] if vs else tiles[(SIDES_ALL | DIAGS_ALL, 0)]
             img.alpha_composite(tile, (c * E, r * E))
-    # props for judgment: tree/bush/smalls on surfaces, vine under a shelf
-    props = {name: img2 for name, img2 in [
-        ("tree64", draw_tree(64, 641)), ("tree40", draw_tree(40, 402)),
-        ("bush16", draw_bush(20, 12, 161)), ("bush8", draw_bush(12, 7, 83)),
-        ("tuft", draw_small("tuft")), ("flower", draw_small("flower")),
-        ("pebble", draw_small("pebble")), ("vine24", draw_vine(24, 244))]}
-    def put(name, x, ground_y):
-        p = props[name]
-        img.alpha_composite(p, (x, ground_y - p.height))
-    put("tree64", 264, 194)
-    put("tree40", 88, 194)
-    put("bush16", 148, 130)
-    put("bush8", 300, 82)
-    put("tuft", 340, 194)
-    put("flower", 300, 130)
-    put("pebble", 420, 194)
-    img.alpha_composite(props["vine24"], (300, 96))
+    if pal["props"]:
+        # props for judgment: tree/bush/smalls on surfaces, vine under a shelf
+        props = {name: img2 for name, img2 in [
+            ("tree64", draw_tree(64, 641)), ("tree40", draw_tree(40, 402)),
+            ("bush16", draw_bush(20, 12, 161)), ("bush8", draw_bush(12, 7, 83)),
+            ("tuft", draw_small("tuft")), ("flower", draw_small("flower")),
+            ("pebble", draw_small("pebble")), ("vine24", draw_vine(24, 244))]}
+        def put(name, x, ground_y):
+            p = props[name]
+            img.alpha_composite(p, (x, ground_y - p.height))
+        put("tree64", 264, 194)
+        put("tree40", 88, 194)
+        put("bush16", 148, 130)
+        put("bush8", 300, 82)
+        put("tuft", 340, 194)
+        put("flower", 300, 130)
+        put("pebble", 420, 194)
+        img.alpha_composite(props["vine24"], (300, 96))
     # froglet for scale (16px = 2 cells)
     sheet = Image.open(r"G:\GameDev\Tongue\assets\FROGLET_16x16_Sprite\green\PNG\froglet_frog_green_sheet_idle.png").convert("RGBA")
     frame = sheet.crop((0, 0, sheet.height, sheet.height))
     img.alpha_composite(frame, (14 * E, 22 * E))
-    img.resize((CW * E * 4, CH * E * 4), Image.NEAREST).convert("RGB").save(f"{OUT}\\woods_tiles8_assembly.png")
-    print("assembly saved")
+    img.resize((CW * E * 4, CH * E * 4), Image.NEAREST).convert("RGB").save(f"{OUT}\\{biome}_tiles8_assembly.png")
+    print(f"{biome} assembly saved")
 
 if __name__ == "__main__":
-    tiles, coords, deco_keys = build_sheet()
     regions = build_props()
-    assembly(tiles, deco_keys)
+    emitted_map = False
+    for biome in BIOMES:
+        tiles, coords, deco_keys = build_sheet(biome)
+        assembly(biome, tiles, deco_keys)
+        if "--emit-map" in sys.argv:
+            emit_sheet(biome)
+            if not emitted_map:
+                emit_map(coords, deco_keys)
+                emitted_map = True
     if "--emit-map" in sys.argv:
-        emit_map(coords, deco_keys)
         emit_props_map(regions)

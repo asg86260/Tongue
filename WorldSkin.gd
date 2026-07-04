@@ -12,10 +12,12 @@ extends Node2D
 # hash(cell), so results are stable across runs and refresh_cell_region()
 # can rebuild any region locally after crumble erase/respawn.
 
-const SHEET := preload("res://assets/tiles/woods8.png")
-const Map := preload("res://assets/tiles/woods8_map.gd")
+const Map := preload("res://assets/tiles/woods8_map.gd")   # shared mask map (same layout every biome)
 const PROPS_SHEET := preload("res://assets/tiles/woods_props.png")
 const PropsMap := preload("res://assets/tiles/woods_props_map.gd")
+
+var sheet: Texture2D = preload("res://assets/tiles/woods8.png")
+var with_props := true   # Woods-style foliage; off for biomes without prop art yet
 
 const N := 1
 const S := 2
@@ -47,11 +49,11 @@ var _back_skin: TileMapLayer
 var _solid_grid := {}   # Vector2i (8px cell) -> true, painted cells only (no nubs)
 var _back_grid := {}
 
-static func _make_tileset() -> TileSet:
+func _make_tileset() -> TileSet:
 	var ts := TileSet.new()
 	ts.tile_size = Vector2i(8, 8)
 	var src := TileSetAtlasSource.new()
-	src.texture = SHEET
+	src.texture = sheet
 	src.texture_region_size = Vector2i(8, 8)
 	for mask in Map.TILE_FOR_MASK:
 		for at in Map.TILE_FOR_MASK[mask]:
@@ -78,7 +80,8 @@ func build(solid_src: TileMapLayer, back_src: TileMapLayer, back_modulate: Color
 		_solid_grid = _grid_from(solid_src)
 		_solid_skin = _make_layer("SolidSkin", solid_src, ts)
 		_paint_all(_solid_skin, _solid_grid)
-		_scatter_props(back_modulate)
+		if with_props:
+			_scatter_props(back_modulate)
 
 func _make_layer(lname: String, src: TileMapLayer, ts: TileSet) -> TileMapLayer:
 	var tl := TileMapLayer.new()
