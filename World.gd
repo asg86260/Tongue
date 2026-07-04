@@ -19,8 +19,8 @@ const SOLID_LAYERS := ["Woods", "Ruins", "Cliffs", "Peak", "Castle", "Storm", "I
 const INTERIOR_COL := [
 	Color(0.10, 0.09, 0.13),   # Woods
 	Color(0.14, 0.09, 0.13),   # Ruins — dark wine (RUINS16 family)
-	Color(0.13, 0.07, 0.06),   # Cliffs
-	Color(0.12, 0.07, 0.06),   # Peak
+	Color(0.11, 0.12, 0.12),   # Cliffs — dark slate (CLIFFS16 family)
+	Color(0.10, 0.10, 0.17),   # Peak — dark navy (PEAK16 family)
 	Color(0.14, 0.06, 0.08),   # Castle
 	Color(0.10, 0.05, 0.08),   # Storm
 	Color(0.10, 0.11, 0.18),   # Ice
@@ -46,8 +46,8 @@ var _skins := {}                   # solid layer instance_id -> WorldSkin
 const BACK_MOD := {
 	"WoodsBack":  Color(0.80, 0.80, 0.85),
 	"RuinsBack":  Color(0.76, 0.70, 0.78),   # cool wine dim (RUINS16 rollout)
-	"CliffsBack": Color(0.78, 0.74, 0.72),
-	"PeakBack":   Color(0.80, 0.75, 0.72),
+	"CliffsBack": Color(0.74, 0.76, 0.75),   # cool slate dim (CLIFFS16 rollout)
+	"PeakBack":   Color(0.76, 0.78, 0.86),   # cold blue dim (PEAK16 rollout)
 	"CastleBack": Color(0.78, 0.72, 0.76),
 	"StormBack":  Color(0.70, 0.66, 0.74),
 }
@@ -90,6 +90,8 @@ func _ready() -> void:
 const SKINNED := {   # solid layer -> [sheet path, back sheet (muted lip), foliage props?]
 	"Woods": ["res://assets/tiles/woods8.png", "res://assets/tiles/woods8_back.png", true],
 	"Ruins": ["res://assets/tiles/ruins8.png", "res://assets/tiles/ruins8_back.png", false],
+	"Cliffs": ["res://assets/tiles/cliffs8.png", "res://assets/tiles/cliffs8_back.png", false],
+	"Peak": ["res://assets/tiles/peak8.png", "res://assets/tiles/peak8_back.png", false],
 }
 
 func _build_skins() -> void:

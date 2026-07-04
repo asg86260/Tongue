@@ -1,0 +1,22 @@
+GIMP Palette
+Name: Tongue Peak 16
+Columns: 8
+# Peak biome palette - strict subset of Resurrect 64
+# ice blues + snow, amber accents
+
+ 46  34  47	blackplum
+ 62  53  70	plum
+ 98  85 101	mauve
+ 50  51  83	navy
+ 72  74 119	indigo
+ 77 101 180	cblue
+ 77 155 230	sky_blue
+143 211 255	ice
+199 220 208	pale
+155 171 178	fog
+255 255 255	white
+143 248 226	mint
+249 194  43	amber
+251 185  84	gold
+ 49  54  56	slate_d
+ 55  78  74	slate

@@ -1,0 +1,22 @@
+GIMP Palette
+Name: Tongue Cliffs 16
+Columns: 8
+# Cliffs biome palette - strict subset of Resurrect 64
+# wind-stone slates/teals + dusk ember accents
+
+ 46  34  47	blackplum
+ 62  53  70	plum
+ 98  85 101	mauve
+ 49  54  56	slate_d
+ 55  78  74	slate
+ 11  94 101	teal_d
+ 11 138 143	teal
+ 84 126 100	sage_d
+146 169 132	sage
+178 186 144	sage_p
+155 171 178	fog
+199 220 208	pale
+143 248 226	mint
+249 194  43	amber
+205 104  61	ember
+171 148 122	tan

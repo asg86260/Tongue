@@ -320,6 +320,19 @@ Demo needs Woods + Ruins gorgeous (game-vision memory). For each biome:
   must check emptiness against solid-union only, not back mass. Crumble
   probe still PASS. Rerunning the tool adds more (rates in the file);
   keepout was 3, dropped to 2 or ~50 anchors blanket the map.
+- 2026-07-04 (later): **Cliffs + Peak rollout (§8).** CLIFFS16
+  (`palettes/cliffs.gpl`): wind-stone slates/teals + ember/tan; crust
+  SLATE_D, border SAGE_D, windswept sage grass lip, motif = broken
+  horizontal strata lines (SLATE in crust). PEAK16 (`palettes/peak.gpl`):
+  ice blues; crust NAVY, border INDIGO, snow-slab stone lip (PALE/ICE/
+  CBLUE), motif = ice-sheen glints (WHITE/MINT pixels on lips, ~18%).
+  Both mock-gated (cliffs/peak_tiles8_assembly.png), wired into
+  World.gd SKINNED + INTERIOR_COL/BACK_MOD, verified in-game at warp 1/2
+  — Cliffs shelves read wind-carved vs red dusk; Peak reads cold vs warm
+  canyon; biome seams (Ruins wine → Cliffs slate → Peak navy) all
+  distinct. Remaining OLD-ART biomes: Castle, Storm, Ice (bands >100m) —
+  same recipe when needed (add BIOMES dict entry + SKINNED row). All
+  gimmick sprites (grips/wind) still legible on the new terrain.
 
 ## 10. Command cheat sheet
 

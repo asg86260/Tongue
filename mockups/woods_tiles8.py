@@ -33,6 +33,10 @@ SKYB = hx("4d9be6"); ICE = hx("8fd3ff"); PALE = hx("c7dcd0"); FOG = hx("9babb2")
 AMBER = hx("f9c22b"); GOLD = hx("fbb954"); BROWN = hx("694f62"); G_MID2 = hx("239063")
 WINE = hx("45293f"); WINE_M = hx("753c54"); WINE_B = hx("a24b6f"); DUSK = hx("6b3e75")
 NAVY = hx("323353"); RUST = hx("966c6c"); TAN = hx("ab947a")
+SLATE_D = hx("313638"); SLATE = hx("374e4a"); SAGE_D = hx("547e64")
+SAGE = hx("92a984"); SAGE_P = hx("b2ba90"); TEAL_D = hx("0b5e65"); TEAL = hx("0b8a8f")
+MINT = hx("8ff8e2"); INDIGO = hx("484a77"); CBLUE = hx("4d65b4")
+WHITE = hx("ffffff"); EMBER = hx("cd683d")
 
 # lip = (style, hi, mid, shadow); deco = two decorated-top-variant names
 BIOMES = {
@@ -52,6 +56,20 @@ BIOMES = {
         back_lip=("stone", MAUVE, PLUM, BLACKPLUM),
         deco=("shard", "rubble"),
         sky=(NAVY, MAUVE, FOG), props=False,
+    ),
+    "cliffs": dict(   # wind-stone: slate mass, geological strata, windswept sage
+        infill=BLACKPLUM, crust=SLATE_D, border=SAGE_D,
+        lip=("grass", SAGE_P, SAGE, SLATE), motif="strata", motif_col=SLATE,
+        back_lip=("grass", SAGE_D, SLATE, SLATE_D),
+        deco=("shard", "stone"),
+        sky=(EMBER, TAN, FOG), props=False,
+    ),
+    "peak": dict(     # ice: navy mass, snow-slab lips, sheen glints
+        infill=BLACKPLUM, crust=NAVY, border=INDIGO,
+        lip=("stone", PALE, ICE, CBLUE), motif="sheen",
+        back_lip=("stone", INDIGO, NAVY, BLACKPLUM),
+        deco=("shard", "stone"),
+        sky=(CBLUE, SKYB, ICE), props=False,
     ),
 }
 # RUINS16 (palettes/ruins.gpl): 2e222f 3e3546 625565 45293f 753c54 a24b6f
@@ -91,6 +109,17 @@ def _brick_motif(t, pal, seed):
                     raised[bk] = rng.random() < 0.30
                 if raised[bk]:
                     px[x, y] = face
+
+def _strata_motif(t, pal, seed):
+    """signature Cliffs motif: broken horizontal strata lines in the crust"""
+    rng = random.Random(seed ^ 0xBEEF)
+    px = t.load()
+    crust = pal["crust"] + (255,)
+    line = pal["motif_col"] + (255,)
+    for y in range(E):
+        for x in range(E):
+            if px[x, y] == crust and y % 3 == 1 and rng.random() < 0.55:
+                px[x, y] = line
 
 def _lip(d, rng, pal, x0, x1):
     style, hi, mid, sh = pal["lip"]
@@ -139,6 +168,8 @@ def draw_tile(mask_bits, seed, pal, deco=None):
         return t
     if pal["motif"] == "brick":
         _brick_motif(t, pal, seed)
+    elif pal["motif"] == "strata":
+        _strata_motif(t, pal, seed)
     # side/bottom borders: broken 1px
     def border_col(x):
         for y in range(y0, E):
@@ -154,6 +185,10 @@ def draw_tile(mask_bits, seed, pal, deco=None):
         x0 = 1 if not w else 0
         x1 = E - 2 if not e else E - 1
         _lip(d, rng, pal, x0, x1)
+        if pal["motif"] == "sheen":   # ice glints along the lip
+            for gx in range(x0, x1 + 1):
+                if rng.random() < 0.18:
+                    d.point([(gx, 2)], fill=WHITE if rng.random() < 0.6 else MINT)
         if deco == "flower":  # 2px pale petals + 1px amber core above the lip
             bx = rng.randrange(max(x0 + 1, 2), min(x1 - 1, E - 3))
             d.point([(bx - 1, 1), (bx + 1, 1)], fill=PALE)
