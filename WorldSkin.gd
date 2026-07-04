@@ -14,6 +14,8 @@ extends Node2D
 
 const SHEET := preload("res://assets/tiles/woods8.png")
 const Map := preload("res://assets/tiles/woods8_map.gd")
+const PROPS_SHEET := preload("res://assets/tiles/woods_props.png")
+const PropsMap := preload("res://assets/tiles/woods_props_map.gd")
 
 const N := 1
 const S := 2
@@ -32,6 +34,11 @@ const SALT_NUB_SIDE := 0x51DE
 const SALT_NUB_BOTTOM := 0xB077
 const SALT_VARIANT := 0x7A21
 const SALT_DECO := 0xDEC0
+const SALT_TREE := 0x73EE
+const SALT_BUSH := 0xB054
+const SALT_SMALL := 0x50A1
+const SALT_VINE := 0x71E5
+const SALT_PICK := 0x91C4
 
 var _solid_src: TileMapLayer
 var _back_src: TileMapLayer
@@ -71,6 +78,7 @@ func build(solid_src: TileMapLayer, back_src: TileMapLayer, back_modulate: Color
 		_solid_grid = _grid_from(solid_src)
 		_solid_skin = _make_layer("SolidSkin", solid_src, ts)
 		_paint_all(_solid_skin, _solid_grid)
+		_scatter_props(back_modulate)
 
 func _make_layer(lname: String, src: TileMapLayer, ts: TileSet) -> TileMapLayer:
 	var tl := TileMapLayer.new()
@@ -153,6 +161,99 @@ func _paint_all(skin: TileMapLayer, g: Dictionary) -> void:
 	for c in cells:
 		if _solid(g, c):
 			skin.set_cell(c, 0, _tile_for(c, _mask_at(g, c)))
+
+# -- props (Phase 3): trees/bushes/smalls on top edges, vines on undersides.
+# Deterministic (hash-keyed) like everything else. Trees go on a dimmed
+# behind-layer so platforms keep popping; bushes/smalls sit on the lips.
+func _scatter_props(back_modulate: Color) -> void:
+	var union := {}
+	for c in _solid_grid: union[c] = true
+	for c in _back_grid: union[c] = true
+	var behind := Node2D.new()
+	behind.name = "PropsBehind"
+	behind.transform = _solid_skin.transform
+	behind.z_index = _solid_skin.z_index - 1
+	behind.modulate = back_modulate
+	add_child(behind)
+	var front := Node2D.new()
+	front.name = "PropsFront"
+	front.transform = _solid_skin.transform
+	front.z_index = _solid_skin.z_index
+	add_child(front)
+	# top-edge cells of the play terrain, in stable order
+	var tops: Array[Vector2i] = []
+	for c: Vector2i in _solid_grid:
+		if not union.has(c + Vector2i(0, -1)):
+			tops.append(c)
+	tops.sort_custom(func(a, b): return a.y < b.y if a.y != b.y else a.x < b.x)
+	var used := {}   # top cells claimed by a big prop's footprint
+	for c in tops:
+		if _rand01(c, SALT_TREE) < PropsMap.TREE_RATE:
+			for tname in ["tree64", "tree40", "tree24"]:   # largest that fits
+				if _try_big_prop(behind, tname, c, union, used, tops):
+					break
+	for c in tops:
+		if used.has(c):
+			continue
+		if _rand01(c, SALT_BUSH) < PropsMap.BUSH_RATE:
+			var bname: String = PropsMap.BUSHES[_randi(c, SALT_PICK, PropsMap.BUSHES.size())]
+			if _try_big_prop(front, bname, c, union, used, tops):
+				continue
+		if _rand01(c, SALT_SMALL) < PropsMap.SMALL_RATE:
+			var sname: String = PropsMap.SMALL[_randi(c, SALT_PICK, PropsMap.SMALL.size())]
+			_place(front, sname, c)
+	# vines hang from shelf/pillar undersides
+	for c: Vector2i in _solid_grid:
+		if union.has(c + Vector2i(0, 1)) or _rand01(c, SALT_VINE) >= PropsMap.VINE_RATE:
+			continue
+		var vname := "vine24" if _clear_below(union, c, 4) else "vine16"
+		if not _clear_below(union, c, 3):
+			continue
+		var r: Rect2i = PropsMap.REGIONS[vname]
+		_sprite(front, vname, Vector2(c.x * 8 + 4 - r.size.x / 2.0, (c.y + 1) * 8))
+
+func _clear_below(union: Dictionary, c: Vector2i, n: int) -> bool:
+	for dy in range(1, n + 1):
+		if union.has(c + Vector2i(0, dy)):
+			return false
+	return true
+
+# place a multi-cell prop with its bottom-centre on c's surface if the run is
+# flat and wide enough and the air above is clear; claims its footprint
+func _try_big_prop(parent: Node2D, pname: String, c: Vector2i, union: Dictionary, used: Dictionary, _tops: Array) -> bool:
+	var r: Rect2i = PropsMap.REGIONS[pname]
+	var w8 := int(ceil(r.size.x / 8.0))
+	var h8 := int(ceil(r.size.y / 8.0))
+	var x0 := c.x - w8 / 2
+	for x in range(x0, x0 + w8):
+		var base := Vector2i(x, c.y)
+		if used.has(base):
+			return false
+		if not _solid_grid.has(base) or union.has(base + Vector2i(0, -1)):
+			return false   # not a flat top run
+		for dy in range(1, h8 + 1):
+			if union.has(Vector2i(x, c.y - dy)):
+				return false   # would poke into geometry above
+	for x in range(x0 - 1, x0 + w8 + 1):   # claim footprint + 1 cell margin
+		used[Vector2i(x, c.y)] = true
+	_place(parent, pname, c)
+	return true
+
+# bottom-centre anchor on the cell's surface line (grass lip top = row 2)
+func _place(parent: Node2D, pname: String, c: Vector2i) -> void:
+	var r: Rect2i = PropsMap.REGIONS[pname]
+	_sprite(parent, pname, Vector2(c.x * 8 + 4 - r.size.x / 2.0, c.y * 8 + 2 - r.size.y))
+
+func _sprite(parent: Node2D, pname: String, pos: Vector2) -> void:
+	var r: Rect2i = PropsMap.REGIONS[pname]
+	var spr := Sprite2D.new()
+	spr.texture = PROPS_SHEET
+	spr.region_enabled = true
+	spr.region_rect = Rect2(r)
+	spr.centered = false
+	spr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	spr.position = pos.floor()
+	parent.add_child(spr)
 
 # Re-skin around a changed 16px source cell (crumble erase/respawn).
 # Masks depend on neighbors and nubs depend on their spawning cell, so base

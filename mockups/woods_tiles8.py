@@ -29,7 +29,7 @@ def hx(s): return tuple(int(s[i:i+2], 16) for i in (0, 2, 4))
 BLACKPLUM = hx("2e222f"); PLUM = hx("3e3546"); MAUVE = hx("625565")
 G_DEEP = hx("165a4c"); G_MID = hx("1ebc73"); G_LITE = hx("91db69")
 SKYB = hx("4d9be6"); ICE = hx("8fd3ff"); PALE = hx("c7dcd0")
-AMBER = hx("f9c22b")
+AMBER = hx("f9c22b"); BROWN = hx("694f62"); G_MID2 = hx("239063")
 
 # neighbor flags
 N, S, W_, E_ = 1, 2, 4, 8
@@ -191,6 +191,161 @@ def emit_map(coords, deco_keys):
         f.write("\n".join(lines))
     print(f"emitted {ASSETS}\\woods8.png + woods8_map.gd ({len(by_mask)} masks)")
 
+# ---- props (Phase 3): same grammar as terrain — flat dark mass, detail only
+# on the TOP silhouette, WOODS16 only. Trees/bushes are flat G_DEEP canopies
+# with scalloped silhouettes and 1px G_MID2/G_LITE clusters along the top;
+# trunks BROWN with a BLACKPLUM shadow column. Bushes have flat bottoms (they
+# sit ON lips). Small props are 8px. Vines are 1px dash columns in 8px rhythm.
+
+def _canopy(d, w, ch, rng):
+    """flat G_DEEP mound: one wide base + small lumps -> irregular scallops,
+    wider than tall, no single readable ellipse"""
+    d.ellipse([int(w * 0.10), int(ch * 0.30), int(w * 0.90), ch], fill=G_DEEP)
+    for _ in range(7):
+        cx = rng.randint(int(w * 0.22), int(w * 0.78))
+        cy = rng.randint(int(ch * 0.30), int(ch * 0.72))
+        rx = rng.randint(max(2, int(w * 0.10)), max(3, int(w * 0.22)))
+        ry = max(2, int(rx * rng.uniform(0.6, 0.9)))
+        d.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=G_DEEP)
+
+def _top_clusters(img, rng):
+    """1px G_MID2 (some G_LITE) along the top silhouette only — no gloss balls"""
+    px = img.load()
+    for x in range(img.width):
+        top = None
+        for y in range(img.height):
+            if px[x, y][3] != 0:
+                top = y
+                break
+        if top is None:
+            continue
+        r = rng.random()
+        if r < 0.12:
+            px[x, top] = G_LITE + (255,)
+        elif r < 0.55:
+            px[x, top] = G_MID2 + (255,)
+            if rng.random() < 0.25 and top > 0:
+                px[x, top - 1] = G_MID2 + (255,)
+
+def draw_tree(h, seed):
+    rng = random.Random(seed)
+    w = max(18, int(h * 0.95))
+    w += w % 2
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    ch = int(h * 0.74)                      # canopy mass: top ~3/4, mound-shaped
+    tw = max(2, h // 12) + 1                # trunk first, canopy overlaps its top
+    tx = w // 2 - tw // 2
+    d.rectangle([tx, int(ch * 0.6), tx + tw - 2, h - 1], fill=BROWN)
+    d.rectangle([tx + tw - 1, int(ch * 0.6), tx + tw - 1, h - 1], fill=BLACKPLUM)  # shadow side
+    _canopy(d, w, ch, rng)
+    _top_clusters(img, rng)
+    return img
+
+def draw_bush(w, h, seed):
+    rng = random.Random(seed)
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    for _ in range(6):
+        ox = rng.randint(-w // 3, w // 3)
+        er = rng.randint(w // 4, w // 2 - 2)
+        eb = rng.randint(h - h // 3, h + h // 4)
+        d.ellipse([w // 2 + ox - er, h - 1 - eb, w // 2 + ox + er, h + eb // 2], fill=G_DEEP)
+    # flat bottom: clear anything below the last row (ellipses overshoot)
+    d.rectangle([0, h, w - 1, h + 40], fill=(0, 0, 0, 0))
+    _top_clusters(img, rng)
+    return img
+
+def draw_small(name):
+    img = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    if name == "tuft":
+        d.point([(2, 6), (5, 6)], fill=G_DEEP)
+        d.point([(3, 5), (3, 6), (4, 6)], fill=G_MID)
+        d.point([(4, 4), (4, 5)], fill=G_LITE)
+    elif name == "flower":
+        d.point([(3, 6), (3, 7)], fill=G_MID)
+        d.point([(2, 4), (4, 4), (3, 3), (3, 5)], fill=PALE)
+        d.point([(3, 4)], fill=AMBER)
+    elif name == "pebble":
+        d.rectangle([2, 5, 4, 6], fill=MAUVE)
+        d.point([(2, 6), (4, 6)], fill=PLUM)
+        d.point([(5, 6)], fill=PLUM)
+    elif name == "root":
+        d.point([(1, 6), (2, 6), (3, 6), (4, 6), (5, 6), (6, 6)], fill=BROWN)
+        d.point([(2, 5), (5, 5)], fill=BROWN)
+        d.point([(3, 7), (4, 7)], fill=BLACKPLUM)
+    return img
+
+def draw_vine(h, seed):
+    rng = random.Random(seed)
+    img = Image.new("RGBA", (4, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    x = 1
+    for y in range(h):
+        if y % 8 < 5:                       # 8px rhythm: 5 on, 3 off
+            d.point([(x, y)], fill=G_MID2 if (y // 8) % 2 == 0 else G_MID)
+    for y in range(3, h - 2, 7):            # leaf pixels off the dash
+        if rng.random() < 0.7:
+            d.point([(x + rng.choice([-1, 1]), y)], fill=G_LITE)
+    return img
+
+def build_props():
+    sprites = [
+        ("tree64", draw_tree(64, 641)), ("tree40", draw_tree(40, 402)),
+        ("tree24", draw_tree(24, 243)),
+        ("bush16", draw_bush(20, 12, 161)), ("bush12", draw_bush(16, 9, 122)),
+        ("bush8", draw_bush(12, 7, 83)),
+        ("tuft", draw_small("tuft")), ("flower", draw_small("flower")),
+        ("pebble", draw_small("pebble")), ("root", draw_small("root")),
+        ("vine16", draw_vine(16, 165)), ("vine24", draw_vine(24, 244)),
+    ]
+    pad = 2
+    sw = sum(s.width + pad for _, s in sprites) + pad
+    sh = max(s.height for _, s in sprites) + 2 * pad
+    sheet = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    regions = {}
+    x = pad
+    for name, s in sprites:
+        y = sh - pad - s.height             # bottom-aligned
+        sheet.alpha_composite(s, (x, y))
+        regions[name] = (x, y, s.width, s.height)
+        x += s.width + pad
+    sheet.save(f"{OUT}\\woods_props.png")
+    sheet.resize((sheet.width * 6, sheet.height * 6), Image.NEAREST).save(f"{OUT}\\woods_props_preview.png")
+    print(f"props: {len(sprites)} sprites ({sw}x{sh})")
+    return regions
+
+def emit_props_map(regions):
+    shutil.copyfile(f"{OUT}\\woods_props.png", f"{ASSETS}\\woods_props.png")
+    lines = [
+        "# GENERATED by mockups/woods_tiles8.py --emit-map -- do not hand-edit.",
+        "# Region rects into assets/tiles/woods_props.png; sprites are",
+        "# bottom-aligned in their regions (anchor props by their bottom edge).",
+        "class_name WoodsPropsMap",
+        "",
+        "const REGIONS := {",
+    ]
+    for name, (x, y, w, h) in regions.items():
+        lines.append(f'\t"{name}": Rect2i({x}, {y}, {w}, {h}),')
+    lines += [
+        "}",
+        "",
+        'const TREES := ["tree24", "tree40", "tree64"]',
+        'const BUSHES := ["bush8", "bush12", "bush16"]',
+        'const SMALL := ["tuft", "flower", "pebble", "root"]',
+        'const VINES := ["vine16", "vine24"]',
+        "",
+        "const SMALL_RATE := 0.16   # ~1 per 6 top-edge cells",
+        "const BUSH_RATE := 0.05",
+        "const TREE_RATE := 0.04",
+        "const VINE_RATE := 0.08",
+        "",
+    ]
+    with open(f"{ASSETS}\\woods_props_map.gd", "w", newline="\n", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    print(f"emitted {ASSETS}\\woods_props.png + woods_props_map.gd")
+
 def assembly(tiles, deco_keys):
     """Simulate autotiling over a sample map with contour nubs (paint-time geometry)."""
     rng = random.Random(9)
@@ -246,6 +401,23 @@ def assembly(tiles, deco_keys):
                     vs = [v for (mm, v) in tiles if mm == full and (mm, v) not in deco_keys]
                     tile = tiles[(full, rng.choice(vs))] if vs else tiles[(SIDES_ALL | DIAGS_ALL, 0)]
             img.alpha_composite(tile, (c * E, r * E))
+    # props for judgment: tree/bush/smalls on surfaces, vine under a shelf
+    props = {name: img2 for name, img2 in [
+        ("tree64", draw_tree(64, 641)), ("tree40", draw_tree(40, 402)),
+        ("bush16", draw_bush(20, 12, 161)), ("bush8", draw_bush(12, 7, 83)),
+        ("tuft", draw_small("tuft")), ("flower", draw_small("flower")),
+        ("pebble", draw_small("pebble")), ("vine24", draw_vine(24, 244))]}
+    def put(name, x, ground_y):
+        p = props[name]
+        img.alpha_composite(p, (x, ground_y - p.height))
+    put("tree64", 264, 194)
+    put("tree40", 88, 194)
+    put("bush16", 148, 130)
+    put("bush8", 300, 82)
+    put("tuft", 340, 194)
+    put("flower", 300, 130)
+    put("pebble", 420, 194)
+    img.alpha_composite(props["vine24"], (300, 96))
     # froglet for scale (16px = 2 cells)
     sheet = Image.open(r"G:\GameDev\Tongue\assets\FROGLET_16x16_Sprite\green\PNG\froglet_frog_green_sheet_idle.png").convert("RGBA")
     frame = sheet.crop((0, 0, sheet.height, sheet.height))
@@ -255,6 +427,8 @@ def assembly(tiles, deco_keys):
 
 if __name__ == "__main__":
     tiles, coords, deco_keys = build_sheet()
+    regions = build_props()
     assembly(tiles, deco_keys)
     if "--emit-map" in sys.argv:
         emit_map(coords, deco_keys)
+        emit_props_map(regions)

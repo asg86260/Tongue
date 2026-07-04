@@ -266,6 +266,23 @@ Demo needs Woods + Ruins gorgeous (game-vision memory). For each biome:
   be UTF-8 — a cp1252 em-dash silently killed the whole script chain once.
   Next: Phase 3 props (trees/bushes/vines), judge lips in motion while
   swinging (thicken grass to 4px if thin).
+- 2026-07-04 (later still): **Phase 3 done**: props section in
+  woods_tiles8.py (`build_props()` → `assets/tiles/woods_props.png` +
+  `woods_props_map.gd`): trees 24/40/64 (scalloped G_DEEP mounds, BROWN
+  trunk + blackplum shadow, 1px G_MID2/G_LITE clusters on TOP silhouette
+  only), flat-bottom bushes 8/12/16, smalls (tuft/flower/pebble/root),
+  vines 16/24 in 8px dash rhythm. WorldSkin `_scatter_props()` places them
+  deterministically: trees on flat solid-top runs w/ clearance checks
+  (behind-layer, BACK_MOD-dimmed so platforms pop), bushes+smalls on lips,
+  vines under shelf/pillar undersides. **Phase 4 done**: woods_sky.py now
+  emits all four backdrop layers (banded sky / FOG far-canopy skyline /
+  PALE mist band mid-frame / SAGE_D near canopy — wrapped-mound skylines,
+  2px checker dithers); Backdrop.gd `_woods()` uses them, mist-tree pack
+  art no longer referenced by Woods. In-game shot clearly groups with the
+  P mock; ~830fps. Phase 5 (gimmick recolor) deferred until more biomes
+  are on the 8px system — Woods-visible effects are fireflies/god rays
+  (already exempt/amber). NEXT: user judges the slice in motion (lips may
+  need 4px grass), then hand-polish handoff (§7) or Ruins rollout (§8).
 
 ## 10. Command cheat sheet
 
