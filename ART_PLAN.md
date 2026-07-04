@@ -154,7 +154,7 @@ Steps:
    - Compute 4-neighbor bitmask (+ diagonals for interior inner-corner
      tiles) per skin cell; pick variant via `hash(cell) % nvariants`.
    - Write cells into a `TileMapLayer` named `WoodsSkin` (tile size 8,
-     same scale 2.6, z just above the collision layer's art).
+	 same scale 2.6, z just above the collision layer's art).
    - Runtime: hide the collision layer's own art (`self_modulate.a = 0`)
      AFTER skinning; in editor keep both visible (paint on collision,
      skin refreshes via a tool button or on save).
@@ -369,6 +369,21 @@ Demo needs Woods + Ruins gorgeous (game-vision memory). For each biome:
   unconverted) — Ruins "crumble grips" are Biome band config, not tiles.
   FPS improved (830→1050). The legacy 8px `--emit-map` path remains in the
   generator for reference only.
+- 2026-07-04 (later): **Themed platform materials (user request: "trees
+  and branches for the woods").** Four extra terrains in biomes16.tres,
+  same grammar, painted alongside the biome mass on the same layers:
+  Branch (Woods: BROWN bark crust + blackplum grain lines + grass lip),
+  Beam (Ruins: RUST carved sandstone, WINE grain, pale/tan slab lip),
+  Plank (Cliffs: TAN weathered wood, RUST grain, pale/sage lip),
+  Icicle (Peak: CBLUE frozen beam, WHITE/MINT sheen lip). Terrain indices
+  4-7; thin 1-cell runs read as branches/beams. Demo: 4 shelves near
+  spawn repainted to Branch (tools/demo_branch.gd — also a reference for
+  scripted terrain repaints); bark clearly reads as wood vs rock in-game.
+  INCIDENT: an earlier demo run against a mid-rebuild state silently
+  dropped ~170 Woods + 100 WoodsBack cells — caught by cell-count probe
+  (tests/probe_counts.gd), restored from git. Lesson: after any tileset
+  rebuild, verify layer cell counts before AND after any scene-writing
+  tool; keep World.tscn committed before running one-shots.
 
 ## 10. Command cheat sheet
 

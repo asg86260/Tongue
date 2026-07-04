@@ -9,7 +9,10 @@ extends SceneTree
 # (background mass, painted on *Back layers).
 # Run: Godot --headless --path . -s res://tools/build_biomes_tileset.gd
 
-const BIOMES := ["woods", "ruins", "cliffs", "peak"]
+# first four = biome mass terrains (match World.tscn layers); the rest are
+# themed platform materials painted alongside them (ART_PLAN: branches for
+# Woods, carved beams for Ruins, planks for Cliffs, icicle shelves for Peak)
+const BIOMES := ["woods", "ruins", "cliffs", "peak", "branch", "beam", "plank", "icicle"]
 const NEIGH := {
 	1: TileSet.CELL_NEIGHBOR_TOP_SIDE, 2: TileSet.CELL_NEIGHBOR_BOTTOM_SIDE,
 	4: TileSet.CELL_NEIGHBOR_LEFT_SIDE, 8: TileSet.CELL_NEIGHBOR_RIGHT_SIDE,

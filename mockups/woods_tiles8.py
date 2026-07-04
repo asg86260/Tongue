@@ -71,6 +71,32 @@ BIOMES = {
         deco=("shard", "stone"),
         sky=(CBLUE, SKYB, ICE), props=False,
     ),
+    # ---- themed PLATFORM materials (extra terrains, painted alongside the
+    # biome mass — thin runs read as branches/beams/planks/icicle shelves) ----
+    "branch": dict(   # Woods: living wood — bark grain + leaf lip
+        infill=BLACKPLUM, crust=BROWN, border=MAUVE,
+        lip=("grass", G_LITE, G_MID, G_DEEP), motif="strata", motif_col=BLACKPLUM,
+        deco=("flower", "stone"),
+        sky=(SKYB, ICE, PALE), props=False,
+    ),
+    "beam": dict(     # Ruins: carved sandstone beam
+        infill=BLACKPLUM, crust=RUST, border=WINE_M,
+        lip=("stone", PALE, TAN, WINE_M), motif="strata", motif_col=WINE,
+        deco=("shard", "rubble"),
+        sky=(NAVY, MAUVE, FOG), props=False,
+    ),
+    "plank": dict(    # Cliffs: weathered lookout planking
+        infill=BLACKPLUM, crust=TAN, border=SLATE_D,
+        lip=("stone", PALE, SAGE_P, SLATE), motif="strata", motif_col=RUST,
+        deco=("shard", "stone"),
+        sky=(EMBER, TAN, FOG), props=False,
+    ),
+    "icicle": dict(   # Peak: frozen beam, sheen on the lip
+        infill=BLACKPLUM, crust=CBLUE, border=INDIGO,
+        lip=("stone", WHITE, ICE, CBLUE), motif="sheen",
+        deco=("shard", "stone"),
+        sky=(CBLUE, SKYB, ICE), props=False,
+    ),
 }
 # RUINS16 (palettes/ruins.gpl): 2e222f 3e3546 625565 45293f 753c54 a24b6f
 # 6b3e75 323353 966c6c ab947a 9babb2 c7dcd0 f9c22b fbb954 165a4c 694f62
