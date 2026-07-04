@@ -17,7 +17,6 @@ const PROPS_SHEET := preload("res://assets/tiles/woods_props.png")
 const PropsMap := preload("res://assets/tiles/woods_props_map.gd")
 
 var sheet: Texture2D = preload("res://assets/tiles/woods8.png")
-var back_sheet: Texture2D = null   # muted-lip variant for the no-collision wall mass
 var with_props := true   # Woods-style foliage; off for biomes without prop art yet
 
 const N := 1
@@ -72,10 +71,13 @@ func build(solid_src: TileMapLayer, back_src: TileMapLayer, back_modulate: Color
 	_solid_src = solid_src
 	_back_src = back_src
 	if back_src:
+		# Wall mass is NOT collidable, so it must not speak the terrain
+		# grammar at all: flat dark fill, organic silhouette, no crust/
+		# border/lip. Anything with edge detail is real terrain.
 		_back_grid = _grid_from(back_src)
-		_back_skin = _make_layer("BackSkin", back_src, _make_tileset(back_sheet if back_sheet else sheet))
+		_back_skin = _make_layer("BackSkin", back_src, _make_tileset(sheet))
 		_back_skin.modulate = back_modulate
-		_paint_all(_back_skin, _back_grid)
+		_paint_all(_back_skin, _back_grid, true)
 	if solid_src:
 		_solid_grid = _grid_from(solid_src)
 		_solid_skin = _make_layer("SolidSkin", solid_src, _make_tileset(sheet))
@@ -154,16 +156,17 @@ static func _tile_for(c: Vector2i, m: int) -> Vector2i:
 		variants = Map.TILE_FOR_MASK[INTERIOR_FULL]
 	return variants[_randi(c, SALT_VARIANT, variants.size())]
 
-func _paint_all(skin: TileMapLayer, g: Dictionary) -> void:
+func _paint_all(skin: TileMapLayer, g: Dictionary, flat := false) -> void:
 	var cells := {}   # solid cells + nub ring
 	for c in g:
 		cells[c] = true
 		for d in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, 1)]:
 			if not g.has(c + d):
 				cells[c + d] = true
+	var flat_tile: Vector2i = Map.TILE_FOR_MASK[INTERIOR_FULL][0]
 	for c in cells:
 		if _solid(g, c):
-			skin.set_cell(c, 0, _tile_for(c, _mask_at(g, c)))
+			skin.set_cell(c, 0, flat_tile if flat else _tile_for(c, _mask_at(g, c)))
 
 # -- props (Phase 3): trees/bushes/smalls on top edges, vines on undersides.
 # Deterministic (hash-keyed) like everything else. Trees go on a dimmed

@@ -8,10 +8,9 @@ const BASE := "C:/Users/asg86/AppData/Local/Temp/godot_mcp"
 const SCREENSHOT_PATH := BASE + "/screenshot.png"
 const COMMAND_PATH := BASE + "/command.json"
 const RESPONSE_PATH := BASE + "/response.json"
-const SCREENSHOT_INTERVAL := 2.0
+const POLL_INTERVAL := 0.25   # command-file stat is disk I/O — don't do it per frame
 
-var _screenshot_timer := 0.0
-var _frames_since_ready := 0
+var _poll_timer := 0.0
 var _busy := false
 
 func _ready():
@@ -22,17 +21,16 @@ func _ready():
 	print("MCP_RESPONSE:{\"type\":\"ready\"}")
 
 func _process(delta: float):
-	if _frames_since_ready < 10:
-		_frames_since_ready += 1
-		if _frames_since_ready == 10:
-			_save_screenshot()
+	# NO periodic auto-screenshot: get_image() is a full GPU->CPU readback +
+	# PNG encode on the main thread — it was a visible hitch every interval.
+	# Screenshots happen only on demand (the "screenshot" command / after
+	# input commands).
+	_poll_timer += delta
+	if _poll_timer < POLL_INTERVAL:
 		return
+	_poll_timer = 0.0
 	if not _busy:
 		_poll_commands()
-	_screenshot_timer += delta
-	if _screenshot_timer >= SCREENSHOT_INTERVAL:
-		_screenshot_timer = 0.0
-		_save_screenshot()
 
 func _save_screenshot():
 	var img = get_tree().root.get_viewport().get_texture().get_image()

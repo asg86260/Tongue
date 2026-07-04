@@ -314,8 +314,7 @@ def emit_map(coords, deco_keys):
 
 def emit_sheet(biome):
     shutil.copyfile(f"{OUT}\\{biome}_tiles8.png", f"{ASSETS}\\{biome}8.png")
-    shutil.copyfile(f"{OUT}\\{biome}_tiles8_back.png", f"{ASSETS}\\{biome}8_back.png")
-    print(f"emitted {ASSETS}\\{biome}8.png (+_back)")
+    print(f"emitted {ASSETS}\\{biome}8.png")
 
 # ---- props (Phase 3): same grammar as terrain — flat dark mass, detail only
 # on the TOP silhouette, WOODS16 only. Trees/bushes are flat G_DEEP canopies
@@ -557,9 +556,10 @@ def assembly(biome, tiles, deco_keys):
 if __name__ == "__main__":
     regions = build_props()
     emitted_map = False
+    # (back=True muted-lip sheets existed briefly; superseded by WorldSkin's
+    # flat-fill back mode — wall mass now renders as flat dark silhouette)
     for biome in BIOMES:
         tiles, coords, deco_keys = build_sheet(biome)
-        build_sheet(biome, back=True)
         assembly(biome, tiles, deco_keys)
         if "--emit-map" in sys.argv:
             emit_sheet(biome)

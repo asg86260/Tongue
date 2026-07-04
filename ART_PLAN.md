@@ -333,6 +333,20 @@ Demo needs Woods + Ruins gorgeous (game-vision memory). For each biome:
   distinct. Remaining OLD-ART biomes: Castle, Storm, Ice (bands >100m) —
   same recipe when needed (add BIOMES dict entry + SKINNED row). All
   gimmick sprites (grips/wind) still legible on the new terrain.
+- 2026-07-04 (user feedback round): **Affordance hierarchy + perf.**
+  User: "hard to tell what is grabbable / solid / platform / wall".
+  Rule established: tongue sticks to ALL solid terrain except nostick +
+  anchors_only bands (only Frozen Summit), so the language is
+  **edge-detail grammar (crust/border/lip) = solid+grabbable; flat dark
+  = background wall (no collision); amber glow = anchor knob.**
+  Implemented: WorldSkin back layers now paint the flat interior tile
+  everywhere (organic nubbed silhouette kept, zero crust/border/lip) —
+  the muted-lip `_back` sheets were superseded and deleted (generator no
+  longer emits them). Ruins verified: tower reads as dead mass, masonry
+  platforms pop. ALSO fixed the every-couple-seconds lag spike: 
+  MCPBridge was saving a full-viewport PNG (GPU readback + encode on
+  main thread) every 2s and stat-ing the command file every frame — now
+  screenshots are on-demand only and polling is 0.25s.
 
 ## 10. Command cheat sheet
 
