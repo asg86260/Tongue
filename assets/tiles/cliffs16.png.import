@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://k0uaragcqcwy"
-path="res://.godot/imported/woods8.png-10469743a18726ac1a9d6cefd6218909.ctex"
+uid="uid://be5gx58brjtcw"
+path="res://.godot/imported/cliffs16.png-2f71b4a0c995941e23bbecd3b008a44a.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/tiles/woods8.png"
-dest_files=["res://.godot/imported/woods8.png-10469743a18726ac1a9d6cefd6218909.ctex"]
+source_file="res://assets/tiles/cliffs16.png"
+dest_files=["res://.godot/imported/cliffs16.png-2f71b4a0c995941e23bbecd3b008a44a.ctex"]
 
 [params]
 

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bvvbsbopgsexm"
-path="res://.godot/imported/ruins8.png-54e51e684a018f918c99ee608837de8e.ctex"
+uid="uid://dlet1ccete7at"
+path="res://.godot/imported/woods16.png-a38a291d6468587989891452f195494a.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/tiles/ruins8.png"
-dest_files=["res://.godot/imported/ruins8.png-54e51e684a018f918c99ee608837de8e.ctex"]
+source_file="res://assets/tiles/woods16.png"
+dest_files=["res://.godot/imported/woods16.png-a38a291d6468587989891452f195494a.ctex"]
 
 [params]
 

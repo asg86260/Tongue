@@ -221,6 +221,123 @@ def draw_tile(mask_bits, seed, pal, deco=None):
         d.point(pts, fill=clear)
     return t
 
+# ---- 16px terrain tiles (Godot-native architecture) -----------------------
+# Each 16px collision tile = 2x2 of the 8px grammar, baked. The canonical
+# blob-47 neighbor configs (corner bits only meaningful when both adjacent
+# sides are solid) map straight onto Godot CORNERS_AND_SIDES terrain peering
+# bits. Silhouette variety that used to be paint-time outward nubs is baked
+# as INWARD bites on side/bottom faces (art may not overhang the tile rect).
+
+def blob47():
+    masks = set()
+    for m in range(256):
+        c = m
+        if not (m & N and m & W_): c &= ~NW
+        if not (m & N and m & E_): c &= ~NE
+        if not (m & S and m & W_): c &= ~SW
+        if not (m & S and m & E_): c &= ~SE
+        masks.add(c)
+    return sorted(masks)
+
+def _sub_solid(i, j, di, dj, M):
+    """is the 8px neighbor of sub-cell (i,j) solid, given 16px config M?"""
+    x, y = i + di, j + dj
+    if 0 <= x < 2 and 0 <= y < 2:
+        return True                     # inside this (solid) tile
+    ox = -1 if x < 0 else (1 if x > 1 else 0)
+    oy = -1 if y < 0 else (1 if y > 1 else 0)
+    bit = {(-1, 0): W_, (1, 0): E_, (0, -1): N, (0, 1): S,
+           (-1, -1): NW, (1, -1): NE, (-1, 1): SW, (1, 1): SE}[(ox, oy)]
+    return bool(M & bit)
+
+def _sub_mask(i, j, M):
+    m = 0
+    if _sub_solid(i, j, 0, -1, M): m |= N
+    if _sub_solid(i, j, 0, 1, M): m |= S
+    if _sub_solid(i, j, -1, 0, M): m |= W_
+    if _sub_solid(i, j, 1, 0, M): m |= E_
+    if _sub_solid(i, j, -1, -1, M): m |= NW
+    if _sub_solid(i, j, 1, -1, M): m |= NE
+    if _sub_solid(i, j, -1, 1, M): m |= SW
+    if _sub_solid(i, j, 1, 1, M): m |= SE
+    return m
+
+def _carve_bites(img, M, rng, pal):
+    """inward bites on open side/bottom faces (never tops) — the baked-tile
+    replacement for the old outward contour nubs"""
+    px = img.load()
+    clear = (0, 0, 0, 0)
+    border = pal["border"] + (255,)
+    open_top = not (M & N)
+    ymin = 7 if open_top else 2          # keep clear of the lip rows
+    for face, open_ in (("w", not M & W_), ("e", not M & E_), ("s", not M & S)):
+        if not open_ or rng.random() < 0.45:
+            continue
+        if face == "s":
+            x0 = rng.randint(2, 9)
+            ln = rng.randint(3, 5)
+            dp = rng.randint(1, 2)
+            for x in range(x0, x0 + ln):
+                for d in range(dp):
+                    px[x, 15 - d] = clear
+                if rng.random() < 0.7:
+                    px[x, 15 - dp] = border
+        else:
+            y0 = rng.randint(ymin, 11)
+            ln = rng.randint(3, 5)
+            dp = rng.randint(1, 2)
+            for y in range(y0, y0 + ln):
+                for d in range(dp):
+                    px[d if face == "w" else 15 - d, y] = clear
+                if rng.random() < 0.7:
+                    px[dp if face == "w" else 15 - dp, y] = border
+
+def tile16(M, variant, pal, deco=None):
+    img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    rng = random.Random(M * 977 + variant * 131)
+    deco_sub = rng.randrange(2) if deco else -1
+    for j in (0, 1):
+        for i in (0, 1):
+            sm = _sub_mask(i, j, M)
+            d = deco if (j == 0 and i == deco_sub and not (sm & N)) else None
+            sub = draw_tile(sm, seed=M * 100 + variant * 4 + j * 2 + i, pal=pal, deco=d)
+            img.alpha_composite(sub, (i * 8, j * 8))
+    _carve_bites(img, M, rng, pal)
+    return img
+
+TOP16 = S | W_ | E_ | SW | SE   # canonical pure top edge, the most-seen tile
+
+def emit_tiles16(biome):
+    import json
+    pal = BIOMES[biome]
+    masks = blob47()
+    entries = []   # (mask, variant, deco, prob)
+    for M in masks:
+        nvar = 4 if M == TOP16 else 2
+        if M == SIDES_ALL | DIAGS_ALL:
+            nvar = 1               # full interior is flat — one tile is enough
+        for v in range(nvar):
+            entries.append((M, v, None, 1.0))
+    entries.append((TOP16, 4, pal["deco"][0], DECO_RATE))
+    entries.append((TOP16, 5, pal["deco"][1], DECO_RATE))
+    cols = 12
+    rows = (len(entries) + 1 + cols - 1) // cols   # +1 for the wall fill tile
+    sheet = Image.new("RGBA", (cols * 16, rows * 16), (0, 0, 0, 0))
+    manifest = {"tiles": []}
+    for idx, (M, v, deco, prob) in enumerate(entries):
+        c, r = idx % cols, idx // cols
+        sheet.alpha_composite(tile16(M, v, pal, deco), (c * 16, r * 16))
+        manifest["tiles"].append({"x": c, "y": r, "bits": M, "prob": prob})
+    # flat wall-fill tile (background mass; painted on *Back layers, no physics)
+    wi = len(entries)
+    wall = Image.new("RGBA", (16, 16), pal["infill"] + (255,))
+    sheet.alpha_composite(wall, ((wi % cols) * 16, (wi // cols) * 16))
+    manifest["wall"] = [wi % cols, wi // cols]
+    sheet.save(f"{ASSETS}\\{biome}16.png")
+    with open(f"{ASSETS}\\{biome}16.json", "w", newline="\n", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=1)
+    print(f"emitted {ASSETS}\\{biome}16.png + .json ({len(entries) + 1} tiles, {len(masks)} configs)")
+
 # 16 side-configs x variants; diagonals only matter for interior tiles (inner corners)
 CONFIGS = []
 for bits in range(16):
@@ -556,15 +673,15 @@ def assembly(biome, tiles, deco_keys):
 if __name__ == "__main__":
     regions = build_props()
     emitted_map = False
-    # (back=True muted-lip sheets existed briefly; superseded by WorldSkin's
-    # flat-fill back mode — wall mass now renders as flat dark silhouette)
     for biome in BIOMES:
         tiles, coords, deco_keys = build_sheet(biome)
         assembly(biome, tiles, deco_keys)
-        if "--emit-map" in sys.argv:
+        if "--emit-map" in sys.argv:   # legacy 8px skin outputs (superseded by 16px tiles)
             emit_sheet(biome)
             if not emitted_map:
                 emit_map(coords, deco_keys)
                 emitted_map = True
-    if "--emit-map" in sys.argv:
+        if "--emit-tiles" in sys.argv:  # Godot-native 16px terrain tiles
+            emit_tiles16(biome)
+    if "--emit-map" in sys.argv or "--emit-tiles" in sys.argv:
         emit_props_map(regions)

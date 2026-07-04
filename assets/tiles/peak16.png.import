@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dlamqvh54y4xv"
-path="res://.godot/imported/peak8.png-b904f723542b5e18a28394867178debb.ctex"
+uid="uid://dyjnixx5gaek8"
+path="res://.godot/imported/peak16.png-4d28a68fce9015d080b2f26b5cdb688a.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/tiles/peak8.png"
-dest_files=["res://.godot/imported/peak8.png-b904f723542b5e18a28394867178debb.ctex"]
+source_file="res://assets/tiles/peak16.png"
+dest_files=["res://.godot/imported/peak16.png-4d28a68fce9015d080b2f26b5cdb688a.ctex"]
 
 [params]
 

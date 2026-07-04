@@ -12,7 +12,7 @@ extends Node2D
 # Game.gd reads: level_spawn, goal_pos, anchor_knobs, warp_points, flies, fly_total.
 
 const Biome := preload("res://Biome.gd")
-const WorldSkinScript := preload("res://WorldSkin.gd")
+const WorldPropsScript := preload("res://WorldProps.gd")
 const SOLID_LAYERS := ["Woods", "Ruins", "Cliffs", "Peak", "Castle", "Storm", "Ice"]
 # interior-wall colour per band (index-aligned with Biome.BANDS): the dark inside
 # of the tower seen through punched openings, so holes read as depth, not sky
@@ -38,7 +38,6 @@ const CRUMBLE_FLOOR_DELAY := 0.5   # standing this long collapses the tile
 const CRUMBLE_RESPAWN := 4.0       # the tile grows back after this
 var _crumbling := {}               # instance_id|cell -> {layer, cell, t}
 var _respawns: Array = []          # collapsed tiles waiting to come back
-var _skins := {}                   # solid layer instance_id -> WorldSkin
 
 # gentle shade on the "*Back" fill layers: they hold the tower's wall mass
 # (platform shelves live in the solid layers), so dimming them slightly makes
@@ -63,8 +62,6 @@ func _ready() -> void:
 	if Engine.is_editor_hint():
 		_build_interior()   # show the interior walls while painting levels too
 		_shade_back_layers()
-		_build_skins()      # editor shows the real 8px art; sources ghost to 15%
-		_watch_layers()     # repaint -> skin rebuilds after a short debounce
 		return   # tilemaps and marker gizmos render themselves in the editor
 	_shade_back_layers()
 	var m := get_node("Markers")
@@ -83,64 +80,19 @@ func _ready() -> void:
 		flies.append({"pos": f.position, "caught": false})
 	fly_total = flies.size()
 	_build_interior()
-	_build_skins()
+	_build_props()
 
-# Generated 8px visual skin over the collision tilemaps (ART_PLAN.md Phase 2).
-# Biomes convert as their 8px families land (§8 rollout); the rest keep their
-# painted tile art. Runtime-only: in the editor you paint on the collision
-# layers and see their own art.
-const SKINNED := {   # solid layer -> [sheet path, foliage props?]
-	"Woods": ["res://assets/tiles/woods8.png", true],
-	"Ruins": ["res://assets/tiles/ruins8.png", false],
-	"Cliffs": ["res://assets/tiles/cliffs8.png", false],
-	"Peak": ["res://assets/tiles/peak8.png", false],
-}
-
-func _build_skins() -> void:
-	for lname in SKINNED:
-		_build_skin(lname)
-
-func _build_skin(lname: String) -> void:
-	var solid := get_node_or_null(lname) as TileMapLayer
+# Decorative foliage scatter (WorldProps.gd) — terrain art itself is real
+# tiles (assets/tiles/biomes16.tres), painted directly in the editor.
+func _build_props() -> void:
+	var solid := get_node_or_null("Woods") as TileMapLayer
 	if not solid:
 		return
-	var old := get_node_or_null(lname + "Skin")
-	if old:
-		old.free()   # editor rebuild after repaint
-	var back := get_node_or_null(lname + "Back") as TileMapLayer
-	var skin: WorldSkin = WorldSkinScript.new()
-	skin.name = lname + "Skin"
-	skin.sheet = load(SKINNED[lname][0])
-	skin.with_props = SKINNED[lname][1]
-	add_child(skin)   # editor: not owned -> never saved into World.tscn
-	skin.build(solid, back, BACK_MOD.get(lname + "Back", Color.WHITE))
-	# hide source art (collision stays live); in the editor keep a ghost so
-	# the paint cursor/cells stay visible on the layer you're editing
-	var ghost := 0.15 if Engine.is_editor_hint() else 0.0
-	if solid.self_modulate.a != ghost:   # guarded: writing may re-fire `changed`
-		solid.self_modulate.a = ghost
-	if back and back.self_modulate.a != ghost:
-		back.self_modulate.a = ghost
-	_skins[solid.get_instance_id()] = skin
-
-# editor live-refresh: TileMapLayer.changed fires while painting; debounce it
-var _reskin_pending := {}
-
-func _watch_layers() -> void:
-	for lname in SKINNED:
-		for n in [lname, lname + "Back"]:
-			var tl := get_node_or_null(n) as TileMapLayer
-			if tl and tl.has_signal("changed"):
-				tl.changed.connect(_queue_reskin.bind(lname))
-
-func _queue_reskin(lname: String) -> void:
-	if _reskin_pending.get(lname, false):
-		return
-	_reskin_pending[lname] = true
-	var t := get_tree().create_timer(0.6)
-	t.timeout.connect(func():
-		_reskin_pending[lname] = false
-		_build_skin(lname))
+	var props: WorldProps = WorldPropsScript.new()
+	props.name = "WoodsProps"
+	add_child(props)
+	props.build(solid, get_node_or_null("WoodsBack") as TileMapLayer,
+		BACK_MOD.get("WoodsBack", Color.WHITE))
 
 # Fill wall-face openings with a dark interior, drawn behind every tile layer.
 # A cell reads as "inside the wall" when it sits in a narrow horizontal gap
@@ -231,20 +183,13 @@ func _physics_process(delta: float) -> void:
 					"src": tl.get_cell_source_id(cell), "atlas": tl.get_cell_atlas_coords(cell),
 					"alt": tl.get_cell_alternative_tile(cell)})
 				tl.erase_cell(cell)
-				_refresh_skin(tl, cell)
 			_crumbling.erase(key)
 	for i in range(_respawns.size() - 1, -1, -1):
 		var r: Dictionary = _respawns[i]
 		r["t"] -= delta
 		if r["t"] <= 0.0:
 			(r["layer"] as TileMapLayer).set_cell(r["cell"], r["src"], r["atlas"], r["alt"])
-			_refresh_skin(r["layer"], r["cell"])
 			_respawns.remove_at(i)
-
-func _refresh_skin(tl: TileMapLayer, cell: Vector2i) -> void:
-	var skin: WorldSkin = _skins.get(tl.get_instance_id())
-	if skin:
-		skin.refresh_cell_region(cell)
 
 # grapple knob: a small circular StaticBody the tongue can stick to
 func _make_anchor(pos: Vector2, r: float) -> void:

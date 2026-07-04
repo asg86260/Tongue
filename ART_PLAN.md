@@ -348,6 +348,28 @@ Demo needs Woods + Ruins gorgeous (game-vision memory). For each biome:
   main thread) every 2s and stat-ing the command file every frame — now
   screenshots are on-demand only and polling is 0.25s.
 
+- 2026-07-04 (architecture pivot, user call): **runtime skin scrapped for
+  native 16px terrain tiles.** User: "build the new textures as tiles."
+  New pipeline: `woods_tiles8.py --emit-tiles` bakes the 8px grammar into
+  16px blob-47 composites per biome (assets/tiles/<biome>16.png + .json
+  manifest; outward nubs became INWARD face bites — art can't overhang a
+  tile). `tools/build_biomes_tileset.gd` → `assets/tiles/biomes16.tres`:
+  CORNERS_AND_SIDES terrain set (one terrain per biome + Wall), full-square
+  physics on layer 1, variant probability (deco 0.08), and **alt 1 =
+  crumble** on every tile (custom data surface="crumble", no terrain so
+  painting never auto-places it). `tools/migrate_to_tiles16.gd` converted
+  World.tscn (terrain-connect repaint; Back layers = flat wall-fill tile;
+  solid modulates reset to white). Deleted: WorldSkin.gd, 8px asset sheets,
+  woods8_map.gd, editor ghost/refresh machinery — the editor is now
+  WYSIWYG (paint with the Woods/Ruins/Cliffs/Peak terrains in biomes16),
+  and crumble erase removes art+collision natively. Props survive as
+  WorldProps.gd (runtime scatter, rates ×2 for the 16px grid). Gotchas:
+  TileSetAtlasSource must be add_source()'d BEFORE setting tile physics/
+  terrain; floor-crumble tiles only ever existed in Castle (35 cells,
+  unconverted) — Ruins "crumble grips" are Biome band config, not tiles.
+  FPS improved (830→1050). The legacy 8px `--emit-map` path remains in the
+  generator for reference only.
+
 ## 10. Command cheat sheet
 
 ```powershell
