@@ -1,0 +1,9 @@
+[gd_scene format=3 uid="uid://xgdduwer2cs"]
+
+[ext_resource type="Script" uid="uid://bux4wl5dsjpcg" path="res://WorldViewer.gd" id="1_viewer"]
+[ext_resource type="PackedScene" path="res://World.tscn" id="2_world"]
+
+[node name="WorldViewer" type="Node2D" unique_id=48826504]
+script = ExtResource("1_viewer")
+
+[node name="World" parent="." instance=ExtResource("2_world")]

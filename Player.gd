@@ -28,11 +28,12 @@ const RUN_ANIM_AT := 150.0   # |vx| above this shows the run animation
 const BODY_RADIUS := 18.0
 const FROG_DIR := "res://assets/FROGLET_16x16_Sprite/green/PNG/"
 
-# ---- per-biome swing gimmicks (escalating difficulty) ----
+# ---- zone gimmicks (per-band params live in Biome.BANDS) ----
 const Biome := preload("res://Biome.gd")
 const SPAWN_Y := -40.0
-const CRUMBLE_TIME := 1.15   # Ruins: a grip crumbles (lets go) this long after you stick
-const WIND_FORCE := 300.0    # Cliffs: alternating horizontal gust strength on the airborne frog
+const CRUMBLE_TIME := 1.15   # crumble-grip zones: a grip lets go this long after you stick
+const ICE_TRACTION := 0.045  # ground accel multiplier on "ice" tiles (near-zero grip)
+const WET_SAG := 42.0        # wet-grip zones: px/sec the rope stretches while attached
 
 var controller            # the Game node (juice/catch callbacks + phase flags)
 var active := true        # false while god-cam or after winning (stops control logic)
@@ -48,10 +49,18 @@ var tstate := 0
 var tlen := 0.0              # current visible tongue length
 var thit := false           # will this shot connect once it reaches the target?
 var aim_dir := Vector2.RIGHT
+var aim_override := Vector2.INF  # testing hook: world-space aim point; INF = use real mouse
+
+func aim_point() -> Vector2:
+	return get_global_mouse_position() if aim_override.x == INF else aim_override
 var jump_was := false
 var has_tongue := true   # one tongue per airtime; recharges on touching ground
-var attach_t := 0.0      # how long the current grip has held (Ruins crumbling)
-var gtime := 0.0         # gameplay clock (Cliffs wind gusts)
+var attach_t := 0.0      # how long the current grip has held (crumble-grip zones)
+var gtime := 0.0         # gameplay clock (wind gusts)
+# ---- tile surfaces (painted per-tile via TileSet custom data "surface") ----
+var ground_hit := {}     # last downward ground raycast result ({} when airborne)
+var hit_surface := ""    # surface type of the tongue's pending target
+var hit_is_tile := false # pending target is terrain (vs an anchor knob)
 # ---- anim / juice ----
 var face_dir := Vector2.RIGHT   # smoothed facing for the frog sprite
 var mouth := Vector2.ZERO       # where the tongue fires from
@@ -153,10 +162,29 @@ func is_grounded() -> bool:
 	var from := global_position
 	var q := PhysicsRayQueryParameters2D.create(from, from + Vector2(0, BODY_RADIUS + 7.0), 1)
 	q.exclude = [get_rid()]
-	return not space.intersect_ray(q).is_empty()
+	ground_hit = space.intersect_ray(q)
+	return not ground_hit.is_empty()
+
+# which cell a physics hit landed on. Position-based (nudged 4px past the surface
+# along the normal) — body-RID mapping is unreliable with merged physics quadrants.
+static func tile_cell_of(hit: Dictionary) -> Vector2i:
+	var tl := hit.get("collider") as TileMapLayer
+	var p: Vector2 = (hit["position"] as Vector2) - (hit.get("normal", Vector2.UP) as Vector2) * 4.0
+	return tl.local_to_map(tl.to_local(p))
+
+# what kind of tile a physics hit landed on ("" = plain terrain or not a tile)
+static func surface_of(hit: Dictionary) -> String:
+	if hit.is_empty():
+		return ""
+	var col: Object = hit.get("collider")
+	if col is TileMapLayer:
+		var td := (col as TileMapLayer).get_cell_tile_data(tile_cell_of(hit))
+		if td:
+			return str(td.get_custom_data("surface"))
+	return ""
 
 func _fire() -> void:
-	var aim := (get_global_mouse_position() - global_position)
+	var aim := (aim_point() - global_position)
 	if aim.length() < 1.0:
 		return
 	aim_dir = aim.normalized()
@@ -169,21 +197,31 @@ func _fire() -> void:
 	tstate = 1                # start extending; the hit isn't confirmed until the tip arrives
 	if hit.is_empty():
 		thit = false
+		hit_surface = ""
+		hit_is_tile = false
 	else:
 		thit = true
 		anchor = hit["position"]
+		hit_surface = surface_of(hit)
+		hit_is_tile = hit.get("collider") is TileMapLayer
 
 func _physics_process(delta: float) -> void:
 	if not active:
 		return
 
 	gtime += delta
-	var biome := Biome.index((SPAWN_Y - global_position.y) / 100.0)
+	var band: Dictionary = Biome.band((SPAWN_Y - global_position.y) / 100.0)
 
 	# tongue recharges the moment you touch ground (one tongue per airtime)
 	grounded = is_grounded()
 	if grounded and not has_tongue:
 		has_tongue = true
+	var ground_surface := surface_of(ground_hit) if grounded else ""
+
+	# CRUMBLE floors: standing on a marked tile starts its collapse (rumble = telegraph)
+	if ground_surface == "crumble":
+		controller.world.touch_crumble(ground_hit["collider"], tile_cell_of(ground_hit))
+		controller.add_shake(1.2)
 
 	# fire on click edge / release to let go
 	var pressed := Input.is_action_pressed("fire")
@@ -214,7 +252,15 @@ func _physics_process(delta: float) -> void:
 		else:
 			if thit:
 				var d := global_position.distance_to(anchor)
-				if tlen >= d:      # tip reached the target -> now it sticks
+				# slips off: "nostick" tiles anywhere, or ANY terrain in anchors-only
+				# zones (frozen stone rejects the tongue — aim for the knobs)
+				var slips: bool = hit_surface == "nostick" or \
+					(hit_is_tile and Biome.band((SPAWN_Y - anchor.y) / 100.0).get("anchors_only", false))
+				if tlen >= d and slips:
+					tstate = 3   # snap back, tongue not spent
+					controller.add_shake(2.0)
+					controller.play_sfx("stick")
+				elif tlen >= d:    # tip reached the target -> now it sticks
 					grab_len = d
 					rest_len = grab_len
 					attached = true
@@ -238,10 +284,10 @@ func _physics_process(delta: float) -> void:
 				carrying_goal = false
 
 	if attached:
-		# RUINS gimmick — crumbling grips: a grip only holds for CRUMBLE_TIME, with a
+		# crumble-grip zones: a grip only holds for CRUMBLE_TIME, with a
 		# rumble warning near the end, then lets go. You must keep your momentum moving.
 		attach_t += delta
-		if biome == 1:
+		if band["crumble_grips"]:
 			if attach_t > CRUMBLE_TIME * 0.62:
 				controller.add_shake(1.6)           # telegraph: it's about to give
 			if attach_t > CRUMBLE_TIME:
@@ -249,6 +295,11 @@ func _physics_process(delta: float) -> void:
 				tstate = 0
 				controller.add_shake(6.0)
 				controller.play_sfx("stick")
+		# STORM gimmick — wet grips: the soaked rope keeps stretching, so a held
+		# swing slowly sags away from the anchor. Swing through fast or sink.
+		if band.get("wet_grips", false):
+			grab_len += WET_SAG * delta
+			rest_len += WET_SAG * delta
 		# the tongue gently retracts toward a fraction of the grab length (pulls in "a little")
 		rest_len = move_toward(rest_len, grab_len * PULL_FACTOR, CONTRACT_SPEED * delta)
 		# elastic pull toward the anchor (springy, with give)
@@ -276,7 +327,9 @@ func _physics_process(delta: float) -> void:
 	# air-nudge only while swinging/airborne for swing steering.
 	if grounded and not attached:
 		var target := ix * RUN_SPEED
-		linear_velocity.x = move_toward(linear_velocity.x, target, GROUND_ACCEL * delta)
+		# ICE tiles: barely any traction — speed changes (and stops!) take forever
+		var accel := GROUND_ACCEL * (ICE_TRACTION if ground_surface == "ice" else 1.0)
+		linear_velocity.x = move_toward(linear_velocity.x, target, accel * delta)
 	elif ix != 0.0:
 		# Swing steering is uncapped (pump the pendulum). In FREE air, only nudge while
 		# under AIR_STRAFE_MAX so strafing can't keep building horizontal speed — swing
@@ -284,10 +337,10 @@ func _physics_process(delta: float) -> void:
 		if attached or ix * linear_velocity.x < AIR_STRAFE_MAX:
 			apply_central_force(Vector2(ix * AIR_NUDGE, 0))
 
-	# CLIFFS gimmick — wind: slow alternating gusts shove the airborne frog, so you must
-	# lean into them to hold a line through a swing. (Telegraphed by the blowing embers.)
-	if biome == 2 and not grounded:
-		apply_central_force(Vector2(sin(gtime * 0.5) * WIND_FORCE, 0.0))
+	# windy zones: slow alternating gusts shove the airborne frog, so you must
+	# lean into them to hold a line through a swing. (Telegraphed by the blowing streaks.)
+	if band["wind"] > 0.0 and not grounded:
+		apply_central_force(Vector2(sin(gtime * 0.5) * band["wind"], 0.0))
 
 	# frog-leap whenever standing on something — allowed even with the tongue attached
 	# (jump off the ground into a swing); the tongue stays stuck.

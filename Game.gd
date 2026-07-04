@@ -4,7 +4,7 @@ extends Node2D
 # and win state, and does all the world drawing. The frog lives in Player.gd and calls
 # back into here for fly-catching and juice (catch_at / gulp / add_pop / add_shake / play_sfx).
 
-const LevelData := preload("res://LevelData.gd")
+const WorldScene := preload("res://World.tscn")
 const PlayerScene := preload("res://Player.gd")  # also used as the type of `player`
 const PauseMenuScene := preload("res://PauseMenu.gd")
 const WinScreenScene := preload("res://WinScreen.gd")
@@ -16,6 +16,7 @@ const PIX := 2.6              # pixel-cell size for the chunky pixel-art draw he
 const GOAL_CATCH_R := 36.0    # tongue must touch this close to the goal fly to win
 const FLY_CATCH_R := 26.0     # tongue snag radius for collectible flies
 
+var world: Node2D
 var player: PlayerScene
 var win_screen: CanvasLayer
 var cam: Camera2D
@@ -23,12 +24,6 @@ var label: Label
 var gimmick_banner: Label   # announces each biome's swing gimmick on entry
 var _last_biome := -1
 var _banner_t := 0.0
-const BIOME_BANNER := [
-	"WOODS",
-	"RUINS  —  grips crumble, keep moving!",
-	"CLIFFS  —  mind the wind!",
-	"PEAK  —  anchors flicker out!",
-]
 var start_y := 0.0
 var best := 0.0
 # ---- height milestones ----
@@ -61,8 +56,7 @@ var free_mode := false
 var free_was := false
 var free_zoom := 1.0
 # ---- level decoration ----
-var anchor_knobs: Array = []   # Vector2 positions of grapple-only knobs (drawn as amber rings)
-var warp_points: Array[Vector2] = []   # dev tool: number keys teleport to each landing
+# anchor_knobs and warp_points live on world (world.anchor_knobs / world.warp_points)
 
 func _ready() -> void:
 	_build_level()
@@ -102,215 +96,20 @@ func _ready() -> void:
 			if a.begins_with("--warp="):
 				wi = int(a.substr(7))
 		get_tree().create_timer(1.2).timeout.connect(func():
-			if wi >= 0 and wi < warp_points.size():
+			if wi >= 0 and wi < world.warp_points.size():
 				_warp_to(wi)
 			get_tree().create_timer(1.8).timeout.connect(func():
 				get_viewport().get_texture().get_image().save_png("user://shot.png")
 				get_tree().quit()))
 
-# --- terrain rendering: seamless rock body fill + lit top edge (per biome) ---
-# Solid masses are filled with the biome's SEAMLESS rock texture (tiles in any
-# direction → connected terrain, no seams), with a lit top face + shadowed base for
-# form. Woods gets leafy tufts; rock biomes get rubble. (modular sheet = props only.)
-const TILES := preload("res://assets/tiles/modular-tileset.png")
-const T := 16
-const TS := 2.6
-const TW := T * TS
-const ROCK := [
-	preload("res://assets/rocks/rock4.png"),   # Woods  — green moss
-	preload("res://assets/rocks/rock8.png"),   # Ruins  — grey slate
-	preload("res://assets/rocks/rock1.png"),   # Cliffs — red-brown
-	preload("res://assets/rocks/rock7.png"),   # Peak   — gold sandstone
-]
-# Platform colours per biome: mid body + bright walkable cap, wrapped in a dark
-# outline + drop shadow so platforms POP in front of the faded vista (research rule:
-# main layer = high contrast + outline; background recedes).
-const BODYCOL := [
-	Color(0.32, 0.42, 0.29),   # Woods  — mossy green
-	Color(0.40, 0.43, 0.48),   # Ruins  — cool stone
-	Color(0.44, 0.31, 0.27),   # Cliffs — warm red-brown
-	Color(0.52, 0.45, 0.32),   # Peak   — gold sandstone
-]
-const TOPCAP := [
-	Color(0.50, 0.73, 0.39),   # Woods  — bright grass
-	Color(0.61, 0.66, 0.73),   # Ruins  — pale stone
-	Color(0.76, 0.48, 0.35),   # Cliffs — lit terracotta
-	Color(0.88, 0.77, 0.48),   # Peak   — bright gold
-]
-const OUTLINE := Color(0.09, 0.12, 0.10)
-const PROPS := [
-	[Vector2i(1, 2), Vector2i(3, 2)],   # Woods  — grass tufts
-	[Vector2i(3, 6)],                   # Ruins  — fallen rubble
-	[Vector2i(3, 6)],                   # Cliffs — loose rock
-	[Vector2i(3, 6)],                   # Peak   — loose rock
-]
-
-func _tile(parent: Node2D, x: float, y: float, col: int, row: int, sx: float, flip := false) -> void:
-	var s := Sprite2D.new()
-	var at := AtlasTexture.new()
-	at.atlas = TILES
-	at.region = Rect2(col * T, row * T, T, T)
-	s.texture = at
-	s.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	s.scale = Vector2(sx, TS)   # sx fits the row to the exact collision width
-	s.position = Vector2(x, y)
-	s.flip_h = flip
-	parent.add_child(s)
-
-func _rect_poly(parent: Node2D, cx: float, cy: float, w: float, h: float, col: Color) -> void:
-	var p := Polygon2D.new()
-	p.polygon = PackedVector2Array([
-		Vector2(cx - w * 0.5, cy - h * 0.5), Vector2(cx + w * 0.5, cy - h * 0.5),
-		Vector2(cx + w * 0.5, cy + h * 0.5), Vector2(cx - w * 0.5, cy + h * 0.5)])
-	p.color = col
-	parent.add_child(p)
-
-# A platform: solid biome body wrapped in a dark outline with a bright walkable top
-# cap and a soft drop shadow on the vista behind — so it POPS as the main layer.
-# mossy=false drops the bright cap (overhangs/ceilings). Works for any rect.
-func _make_static(pos: Vector2, size: Vector2, mossy := true) -> void:
-	var sb := StaticBody2D.new()
-	sb.position = pos
-	sb.collision_layer = 1
-	sb.z_index = -1            # behind Game._draw so the tongue/flies render in front
-	var cs := CollisionShape2D.new()
-	var shape := RectangleShape2D.new()
-	shape.size = size
-	cs.shape = shape
-	sb.add_child(cs)
-	var hx := size.x * 0.5
-	var hy := size.y * 0.5
-	var bi := Biome.index((level_spawn.y - pos.y) / 100.0)
-	# soft drop shadow on the background (added first → sits behind the body)
-	_rect_poly(sb, 11.0, 14.0, size.x, size.y, Color(0, 0, 0, 0.26))
-	# dark outline, then the solid body, then a darker base step for form
-	_rect_poly(sb, 0, 0, size.x + 7.0, size.y + 7.0, OUTLINE)
-	_rect_poly(sb, 0, 0, size.x, size.y, BODYCOL[bi])
-	_rect_poly(sb, 0, hy - 6.0, size.x, 12.0, BODYCOL[bi].darkened(0.30))
-	# bright walkable top cap + highlight (the surface reads instantly)
-	if mossy:
-		_rect_poly(sb, 0, -hy + 6.0, size.x, 12.0, TOPCAP[bi])
-		_rect_poly(sb, 0, -hy + 2.0, size.x, 4.0, TOPCAP[bi].lightened(0.22))
-		if bi == 0:   # Woods: grass tufts breaking the top edge
-			var rng := RandomNumberGenerator.new()
-			rng.seed = int(pos.x * 7.0 + pos.y * 13.0)
-			var cols: int = max(1, int(round(size.x / TW)))
-			var tw := size.x / cols
-			var sx := tw / T
-			var startx := -hx + tw * 0.5
-			for cxi in cols:
-				if rng.randf() < 0.45:
-					var p: Vector2i = PROPS[0][rng.randi() % PROPS[0].size()]
-					_tile(sb, startx + cxi * tw, -hy - TW * 0.28, p.x, p.y, sx, rng.randf() < 0.5)
-	else:
-		_rect_poly(sb, 0, -hy + 2.0, size.x, 4.0, Color(1, 1, 1, 0.16))
-	add_child(sb)
-
-# A solid wall/terrain mass behind the ledges (z -3): seamless rock fill + collision.
-# Darkened so the bright ledges read in front (Jump-King contrast), and broken up
-# with random shade patches + cracks so the big surface doesn't read as wallpaper.
-func _make_wall(pos: Vector2, size: Vector2) -> void:
-	var sb := StaticBody2D.new()
-	sb.position = pos
-	sb.collision_layer = 1
-	sb.z_index = -3
-	var cs := CollisionShape2D.new()
-	var shape := RectangleShape2D.new()
-	shape.size = size
-	cs.shape = shape
-	sb.add_child(cs)
-	var hx := size.x * 0.5
-	var hy := size.y * 0.5
-	var bi := Biome.index((level_spawn.y - pos.y) / 100.0)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = int(pos.x * 3.0 + pos.y * 7.0) + 1
-	# JAGGED inner edge so the rock face has a natural silhouette, not a flat wall. The
-	# jag only carves AWAY from the shaft (toward the wall centre) so rock never pokes
-	# past the collision rect into walkable space.
-	var s := 1.0 if pos.x < 0.0 else -1.0   # which side faces the shaft (+x for left wall)
-	var phase := rng.randf() * TAU
-	var pts := PackedVector2Array()
-	pts.append(Vector2(-s * hx, -hy))                 # far-side top
-	var yy := -hy
-	while yy <= hy:
-		var jag := (0.5 + 0.5 * sin(yy * 0.02 + phase)) * 70.0 + rng.randf_range(0.0, 22.0)
-		pts.append(Vector2(s * (hx - jag), yy))       # inner edge, carved back
-		yy += 64.0
-	pts.append(Vector2(s * (hx - 30.0), hy))          # inner-side bottom
-	pts.append(Vector2(-s * hx, hy))                  # far-side bottom
-	var body := Polygon2D.new()
-	body.polygon = pts
-	body.texture = ROCK[bi]
-	body.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
-	body.texture_scale = Vector2(0.5, 0.5)
-	body.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	body.color = Color(0.55, 0.55, 0.58)   # recessed/darker so ledges pop in front
-	sb.add_child(body)
-	# MACRO shading: a few big soft light/dark regions break the grid at a glance
-	var macro: int = int(clamp(size.y / 380.0, 3.0, 24.0))
-	for i in macro:
-		var mw := rng.randf_range(160.0, 420.0)
-		var mh := rng.randf_range(220.0, 520.0)
-		if rng.randf() < 0.55:
-			_rect_poly(sb, rng.randf_range(-hx * 0.7, hx * 0.7), rng.randf_range(-hy, hy), mw, mh, Color(0, 0, 0, rng.randf_range(0.08, 0.16)))
-		else:
-			_rect_poly(sb, rng.randf_range(-hx * 0.7, hx * 0.7), rng.randf_range(-hy, hy), mw, mh, Color(1, 1, 1, rng.randf_range(0.04, 0.09)))
-	# cracks: a few thin dark fissures
-	var cracks: int = int(clamp(size.y / 300.0, 1.0, 20.0))
-	for i in cracks:
-		_rect_poly(sb, rng.randf_range(-hx + 30.0, hx - 30.0), rng.randf_range(-hy, hy),
-			rng.randf_range(2.0, 4.0), rng.randf_range(70.0, 180.0), Color(0, 0, 0, 0.24))
-	add_child(sb)
-
-func _make_anchor(pos: Vector2, r: float) -> void:
-	# a small circular grapple-only knob: real collision (so the tongue sticks),
-	# too small to land on, drawn as an amber pixel ring in _draw()
-	var sb := StaticBody2D.new()
-	sb.position = pos
-	sb.collision_layer = 1
-	var cs := CollisionShape2D.new()
-	var shape := CircleShape2D.new()
-	shape.radius = r
-	cs.shape = shape
-	sb.add_child(cs)
-	add_child(sb)
-	anchor_knobs.append(pos)
-
 func _build_level() -> void:
-	var lv := LevelData.tower()
-	level_spawn = lv["spawn"]
-	# solid wall/terrain masses that frame the climb (canyon) — built first, behind ledges
-	for w in lv.get("walls", []):
-		_make_wall(Vector2(w[0], w[1]), Vector2(w[2], w[3]))
-	var g = lv["ground"]
-	_make_static(Vector2(g[0], g[1]), Vector2(g[2], g[3]))
-	for p in lv["platforms"]:
-		_make_static(Vector2(p[0], p[1]), Vector2(p[2], p[3]))
-	# overhead slabs you grapple the underside of (no grass on top)
-	for c in lv.get("ceilings", []):
-		_make_static(Vector2(c[0], c[1]), Vector2(c[2], c[3]), false)
-	# biome checkpoint floors: WIDE ones get a hole in the middle so you can climb up
-	# THROUGH them onto either half (instead of having to mount a solid wide ledge).
-	for p in lv.get("perches", []):
-		var cx: float = p[0]; var cy: float = p[1]; var w: float = p[2]; var h: float = p[3]
-		if w > 400.0:
-			var hole := 150.0
-			var half := (w - hole) * 0.5
-			_make_static(Vector2(cx - (w + hole) * 0.25, cy), Vector2(half, h))
-			_make_static(Vector2(cx + (w + hole) * 0.25, cy), Vector2(half, h))
-		else:
-			_make_static(Vector2(cx, cy), Vector2(w, h))
-		warp_points.append(Vector2(cx, cy - h * 0.5 - 30))   # warp above the floor centre
-	# grapple-only knobs
-	for a in lv.get("anchors", []):
-		_make_anchor(Vector2(a[0], a[1]), a[2])
-	# collectible flies
-	flies.clear()
-	for f in lv.get("flies", []):
-		flies.append({"pos": Vector2(f[0], f[1]), "caught": false})
-	fly_total = flies.size()
+	world = WorldScene.instantiate()
+	add_child(world)   # world._ready() reads the markers + tilemap collision is built-in
+	level_spawn = world.level_spawn
+	goal_pos = world.goal_pos
+	flies = world.flies
+	fly_total = world.fly_total
 	fly_count = 0
-	goal_pos = lv["goal"]
 
 func _build_player() -> void:
 	player = PlayerScene.new()
@@ -506,7 +305,7 @@ func _check_milestones(hm: int) -> void:
 		play_sfx("win")
 
 func _warp_to(i: int) -> void:
-	player.global_position = warp_points[i]
+	player.global_position = world.warp_points[i]
 	player.linear_velocity = Vector2.ZERO
 	player.tstate = 0
 	player.tlen = 0.0
@@ -543,7 +342,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
 		var idx: int = k.physical_keycode - KEY_1
-		if k.physical_keycode >= KEY_1 and k.physical_keycode <= KEY_9 and idx < warp_points.size():
+		if k.physical_keycode >= KEY_1 and k.physical_keycode <= KEY_9 and idx < world.warp_points.size():
 			_warp_to(idx)
 			return
 	if not free_mode:
@@ -562,6 +361,9 @@ func _draw_milestones() -> void:
 	var m := MILESTONE_M
 	while m <= top_m:
 		var y := start_y - m * 100.0
+		if absf(y - player.global_position.y) > 1000.0:   # off-screen: skip (draw cost)
+			m += MILESTONE_M
+			continue
 		var passed := _height() >= m
 		var line_col := Color(0.7, 0.9, 0.7, 0.14) if passed else Color(1, 1, 1, 0.07)
 		_pixel_line_dotted(Vector2(-420, y), Vector2(1, 0), 1340, line_col, 3)
@@ -585,8 +387,11 @@ func _draw() -> void:
 				_draw_tongue(trail[i - 1], trail[i],
 					Color(0.4, 0.85, 0.5, a * 0.5 * bright), 1.0 + a * 4.0)
 	# grapple-only knobs: glowing amber runes (aim here, don't land) — flicker + halo
+	# (the tower is ~190m of knobs now: only draw what's near the camera)
 	var pulse: float = 13.0 + sin(flap * 4.0) * 2.0
-	for kn in anchor_knobs:
+	for kn in world.anchor_knobs:
+		if absf(kn.y - bpos.y) > 950.0 or absf(kn.x - bpos.x) > 1200.0:
+			continue
 		var fl: float = 0.65 + 0.35 * sin(flap * 6.0 + kn.x * 0.07)   # torch flicker
 		_pixel_dot(kn, 9, Color(0.95, 0.6, 0.2, 0.07 * fl))           # outer glow
 		_pixel_dot(kn, 6, Color(0.97, 0.68, 0.28, 0.10 * fl))         # inner glow
@@ -598,6 +403,8 @@ func _draw() -> void:
 		if f["caught"]:
 			continue
 		var fp: Vector2 = f["pos"]
+		if absf(fp.y - bpos.y) > 950.0 or absf(fp.x - bpos.x) > 1200.0:
+			continue
 		var ph: float = fp.x * 0.05
 		var cb := roundf(sin(flap * 3.5 + ph) * 4.0)
 		var cpos := fp + Vector2(0, cb)
@@ -629,7 +436,7 @@ func _draw() -> void:
 	# reach cap ring + aim line (only when idle AND you still have your tongue)
 	if player.tstate == 0 and not won and player.has_tongue:
 		_pixel_ring(bpos, player.MAX_LEN, Color(1, 1, 1, 0.16), 80)   # dotted reach guide
-		var dir := (get_global_mouse_position() - player.mouth)
+		var dir := (player.aim_point() - player.mouth)
 		if dir.length() > 1.0:
 			_pixel_line_dotted(player.mouth, dir.normalized(), player.MAX_LEN, Color(1, 1, 1, 0.30), 2)
 	# tongue
@@ -642,8 +449,8 @@ func _draw() -> void:
 		_draw_tongue(player.mouth, player.anchor, tc, w)
 		_pixel_dot(player.anchor, 2, tc)
 		_pixel_dot(player.anchor, 1, Color(1, 1, 1, 0.9))   # sticky tip highlight
-		# RUINS crumble: the grip visibly cracks, shudders and sheds debris before it gives
-		if Biome.index((level_spawn.y - player.anchor.y) / 100.0) == 1 and player.attach_t > 0.12:
+		# crumbling-grip zones: the grip visibly cracks, shudders and sheds debris before it gives
+		if Biome.band((level_spawn.y - player.anchor.y) / 100.0)["crumble_grips"] and player.attach_t > 0.12:
 			var prog: float = clamp(player.attach_t / player.CRUMBLE_TIME, 0.0, 1.0)
 			var jit := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * prog * 3.0
 			var n := 3 + int(prog * 4.0)
@@ -732,7 +539,7 @@ func _process(d: float) -> void:
 		var bi := Biome.index((level_spawn.y - player.global_position.y) / 100.0)
 		if bi != _last_biome:
 			_last_biome = bi
-			gimmick_banner.text = BIOME_BANNER[bi]
+			gimmick_banner.text = Biome.BANDS[bi]["banner"]
 			_banner_t = 4.0
 		_banner_t = max(_banner_t - d, 0.0)
 		gimmick_banner.modulate.a = clampf(_banner_t, 0.0, 1.0)
@@ -747,4 +554,4 @@ func _process(d: float) -> void:
 			return
 		var clock := "ready — leave the ground to start" if not run_started else "%.2fs" % run_time
 		var banner := "★ NEW BEST ★\n" if best_flash > 0.0 else ""
-		label.text = "%sTONGUE   (%d fps)   %s   flies %d/%d\nLEFT-CLICK tongue & swing  |  A/D walk/run  |  SPACE leap  |  R reset  |  F god cam  |  1-4 warp\nHeight: %d   Best: %d   Tongue the fly at the top!" % [banner, Engine.get_frames_per_second(), clock, fly_count, fly_total, _height(), int(best)]
+		label.text = "%sTONGUE   (%d fps)   %s   flies %d/%d\nLEFT-CLICK tongue & swing  |  A/D walk/run  |  SPACE leap  |  R reset  |  F god cam  |  1-%d warp\nHeight: %d   Best: %d   Tongue the fly at the top!" % [banner, Engine.get_frames_per_second(), clock, fly_count, fly_total, world.warp_points.size(), _height(), int(best)]

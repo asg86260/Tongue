@@ -1,0 +1,262 @@
+# Tongue — Art Direction Plan (canonical)
+
+Written 2026-07-04. This file is the single source of truth for the art
+overhaul. If context is lost, start here. Progress notes go at the bottom.
+
+---
+
+## 0. Locked decisions (do not relitigate)
+
+**The look: `mockups/woods_mock_P_celeste.png` is the north star.**
+Celeste-recipe terrain + quiet painted backdrop + palette-locked color.
+
+Terrain grammar (the "P spec"):
+- 8px terrain grid (2 sub-cells per 16px collision cell).
+- **Flat dark infill** (`2e222f` blackplum). No texture, no speckle, no motifs.
+  Detail lives ONLY at edges. This is the law that fixed "sloppy dirt".
+- Crust: `3e3546` plum band ~4px deep on faces adjacent to air.
+- Border: broken 1px `625565` mauve line on side/bottom silhouettes (~85%
+  coverage, gaps are intentional).
+- Grass: thin lip ONLY on up-facing edges — 1px `91db69` + 2px `1ebc73` +
+  1px `165a4c` shadow, bumps 1-2px above the surface line, occasional
+  `165a4c` drip below the lip. Grass never appears on sides/bottoms
+  (tiny caps on nubs are fine — read as moss).
+- Corner notches: silhouette corner pixels knocked out (rounding).
+- Contour nubs: whole 8px cells randomly added on side/bottom edges at
+  paint/generation time (NOT tile art). Rates: sides ~0.15, bottoms ~0.10.
+  Tops stay flat (walkable surfaces are sacred).
+
+**Palette law (user requirement, hard rule):**
+- Each biome gets ONE strict small palette (~16 colors), every entry a
+  verbatim Resurrect-64 color. No lerp(), no random colors, no in-betweens.
+- Woods palette = WOODS16, canonical file: `mockups/palettes/woods.gpl`.
+- Exempt layers: the froglet sprite (character palette) and tiny glow cores
+  (firefly `fbff86`). Everything else must pass a palette check.
+
+**Rejected directions (with reasons, so we don't circle back):**
+- Asset-pack retouching ("orange cap hunt") — no target to converge on.
+- Textured/motif tile fills — reads sloppy; flat infill won.
+- Low-bit (1-bit / Game Boy) — striking but hurts swing-play readability
+  (depth cues, telegraphs, altitude sensation). Keep the value-structure
+  lesson; keep mono+accent (see `woods_mock_K_1bit_crafted.png`) as a
+  possible special-moment/menu treatment only.
+- HD-2D (Octopath style) — pipeline too heavy for solo demo; DoF fights
+  mid-air platform reads. Dropped entirely per user.
+- O_target_EL (16px tiles, textured fills) — superseded by P.
+
+**Research references (why this recipe):**
+- Celeste teardown: https://aran.ink/posts/celeste-tilesets
+  (8x8 tiles, 320x180, shared dark infill, 3-5 colors/tileset, edge
+  variants, transparent contour notches, desaturated painted backdrops)
+- saint11 (Celeste artist) blog: https://saint11.art/blog/consistency/
+- Animal Well: simple geometry + lighting/particles do the lifting.
+- Eastward / Dead Cells: pixel art + modern lighting = warm/contemporary.
+
+---
+
+## 1. Artifact inventory (as of 2026-07-04)
+
+All in `G:\GameDev\Tongue\mockups\` (folder is `.gdignore`d):
+
+| File | What |
+|---|---|
+| `woods_mock.py` | Mock generator, 16 styles A-P. `--only-p` renders just P. |
+| `woods_mock_P_celeste.png` | **North star image** (1920x1080, 4x of 480x270) |
+| `woods_mock_[A-O]*.png` | Prior explorations (keep for reference) |
+| `woods_mock_contact.png` | All styles side by side |
+| `native/*.png` | 480x270 native versions of every mock |
+| `aseprite/*.aseprite` | Indexed paint-over versions of every mock + sheets |
+| `palettes/woods.gpl` | **WOODS16 canonical palette** (Aseprite/GIMP format) |
+| `woods_tiles8.py` | 8px autotile generator (P spec) + autotile simulator |
+| `woods_tiles8.png` | 39-tile 8px sheet (12x4, position = neighbor bitmask) |
+| `woods_tiles8_preview.png` / `_assembly.png` | 6x preview / simulated autotile proof |
+| `woods_tiles.py` / `woods_tiles*.png` | OBSOLETE 16px family (motif fills) — superseded |
+
+WOODS16 =
+`2e222f 3e3546 625565 323353 694f62` (blackplum, plum, mauve, navy, brown)
+`165a4c 239063 1ebc73 91db69 cddf6c` (green ramp deep→pale)
+`547e64 9babb2 c7dcd0 4d9be6 8fd3ff f9c22b` (sage_d, fog, pale, sky, ice, amber)
+
+Tooling:
+- Aseprite (source build): `C:\git\aseprite\build\bin\aseprite.exe` (1.x-dev).
+  Batch: `aseprite -b in.png --color-mode indexed --palette mockups\palettes\woods.gpl --save-as out.aseprite`
+- Godot 4.7: `G:\GameDev\Godot_v4.7-stable_win64.exe`
+- Screenshot capture: run game with `-- --shot [--warp=N]` → saves
+  `%APPDATA%\Godot\app_userdata\Tongue (greybox)\shot.png` (warp 0=Ruins,
+  1=Cliffs, 2=Peak, 3=summit; no warp = Woods spawn).
+- MCP bridges exist (MCPBridge.gd autoload + addons/mcp_editor_bridge) for
+  driving/inspecting the running game. Strip before demo ship.
+
+Engine facts (from World.gd, verified 2026-07-04):
+- World.tscn has per-biome `TileMapLayer` children: solid layers
+  `Woods/Ruins/Cliffs/Peak/Castle/Storm/Ice` (collision via TileSet physics
+  layer) + `*Back` fill layers (wall mass, dimmed by `BACK_MOD`).
+- 16px tiles at layer scale 2.6 → cell_px = 41.6. Frog is 16px (1 cell).
+- `World.gd _build_interior()` draws dark interior rects behind punched
+  openings; `INTERIOR_COL[0]` (Woods) = (0.10,0.09,0.13) ≈ blackplum. Good.
+- Crumble tiles use custom data `surface="crumble"`; respawn logic in
+  World.gd. Any new TileSet must preserve physics + custom data layers.
+
+---
+
+## 2. Phase 1 — Tile family tuning (small, do first)
+
+Current issues visible in `woods_tiles8_assembly.png`:
+
+1. **Thin shelves render all-plum.** The infill rule (`interior` = all 4
+   neighbors solid) never fires on 2-cell-thick geometry. Fix in
+   `woods_tiles8.py draw_tile()`: crust should be a ~4px band measured from
+   each open side, remainder of the tile = blackplum. I.e. for an edge tile,
+   fill blackplum first, then paint plum only within 4px of each open face.
+   A tile with N open: rows 2-5 lip/crust, rows 6-7 blackplum (not plum).
+   This reproduces the mock's MinFilter-erosion look exactly.
+2. **Bottom nubs too frequent/square.** Rates: side 0.22→0.15, bottom
+   0.18→0.10 (in both `woods_tiles8.py assembly()` and the future GDScript
+   port — keep constants shared/documented). Round nubs harder: for a cell
+   with 3 open sides, notch ALL its outer corner pixels (2px each) so lone
+   nubs read as lumps, not teeth.
+3. **Variant coverage**: straight top edges (N open only) deserve 4 variants
+   (they're the most-seen tile in the game). Sides/bottoms: 2 is fine.
+4. Optional polish: 1-2 "decorated" top variants (tiny flower = 2px pale +
+   1px amber; small stone = 2px mauve) at low probability (~8%) chosen at
+   paint time, not baked into every tile.
+
+Acceptance: regenerate assembly; shelves show dark cores; nubs look organic;
+no straight >24px runs of identical pixels along any silhouette.
+
+## 3. Phase 2 — Godot wiring (the big one)
+
+Goal: real Woods slice rendered with the 8px family, judged in motion.
+Approach: **generated visual "skin" layer** over the existing collision
+tilemaps. Do NOT use Godot's terrain-peering autotile — our bitmask+variants
++nubs logic is already written (python) and ports cleanly; own it in code.
+
+Steps:
+1. **Export sheet into the project**: `assets/tiles/woods8.png`
+   (copy of `mockups/woods_tiles8.png`; later replaced by the user's
+   hand-polished Aseprite export — see §7). Import settings: Filter OFF
+   (nearest), no mipmaps. (Project-wide default texture filter should
+   already be nearest for pixel art — verify in project.godot.)
+2. **TileSet resource** `assets/tiles/woods8_skin.tres`: single atlas
+   source, 8x8 tile size, NO physics layer (skin is visual only). Tile at
+   atlas coords (col,row) ↔ the bitmask table printed by `woods_tiles8.py`
+   (keep the mapping in one place: generate a JSON/`.gd` const alongside the
+   sheet — add `--emit-map` to the script that writes
+   `assets/tiles/woods8_map.gd` with `const TILE_FOR_MASK := {...}`).
+3. **Skin generator** `WorldSkin.gd` (@tool, child node or helper called by
+   World.gd):
+   - Input: the `Woods` TileMapLayer (collision cells, 16px grid).
+   - Build an 8px boolean grid: each collision cell → 2x2 skin cells.
+     ALSO union `WoodsBack` cells (wall mass gets skinned too; keep a
+     separate skin layer for Back so BACK_MOD dimming still applies).
+   - Apply nub pass (rates from §2; rng seeded from `hash(cell)` so the
+     result is stable across runs/sessions — important for determinism).
+   - Compute 4-neighbor bitmask (+ diagonals for interior inner-corner
+     tiles) per skin cell; pick variant via `hash(cell) % nvariants`.
+   - Write cells into a `TileMapLayer` named `WoodsSkin` (tile size 8,
+     same scale 2.6, z just above the collision layer's art).
+   - Runtime: hide the collision layer's own art (`self_modulate.a = 0`)
+     AFTER skinning; in editor keep both visible (paint on collision,
+     skin refreshes via a tool button or on save).
+4. **Crumble compatibility**: crumble erases collision cells at runtime.
+   `WorldSkin` must listen (simplest: World.gd calls
+   `skin.refresh_cell_region(cell)` from the erase/respawn code; region =
+   the 2x2 skin cells + 1-cell ring for bitmask correctness).
+5. **Backdrop v1 (enough to judge)**: banded sky (SKYB/ICE/PALE with 2px
+   dither seams) + existing mist trees temporarily, in Backdrop.gd's Woods
+   band. Full paint pass is Phase 4.
+6. **Judge in motion**: `--shot` at spawn + during a swing (use MCPBridge
+   aim_override if needed). Compare against P mock side by side. Iterate
+   tile art scale readability at 2.6x zoom — the mock was judged at 4x;
+   in-game is 2.6x world scale ≈ 20.8 screen px per 8px tile. If lips feel
+   thin in motion, thicken grass to 4px in the sheet (regenerate).
+
+Acceptance: a Woods screenshot from the running game that a stranger would
+group with the P mock; crumble/respawn visually correct; 60fps unchanged.
+
+## 4. Phase 3 — Props refinement (trees, bushes, small props)
+
+Now the weakest on-screen element. Same grammar as terrain:
+- **Trees**: flat `165a4c`-dark canopy mass, irregular scalloped silhouette,
+  detail = 1px `239063`/`91db69` clusters along the TOP silhouette only,
+  no gloss balls, no full outlines. Trunk brown with blackplum shadow side.
+  2-3 sizes (24px, 40px, 64px tall). Drawn as scene sprites (not tiles).
+- **Bushes**: same recipe at 8-16px; sit ON lips (bottom flat).
+- **Small props** (8px scale): grass drip, tuft, flower (pale+amber),
+  pebble, root. Scatter at paint time on top edges (~1 per 6 cells).
+- **Vines**: keep current dashes but recut to 8px rhythm; hang from
+  shelf/pillar undersides (2-3 tiles long, `239063`/`1ebc73`).
+- Generator: extend `woods_tiles8.py` (props section) OR hand-draw in
+  Aseprite once the user takes over polish (§7). Either way: WOODS16 only.
+
+Acceptance: a tree/bush next to terrain looks like the same artist made both.
+
+## 5. Phase 4 — Backdrop paint pass
+
+Layers (all 480x270-ish, h-seamless, WOODS16 only, parallax via Backdrop.gd):
+1. Sky: 3 hard bands (SKYB → ICE → PALE) with 2px checker-dither seams.
+2. Far canopy: FOG silhouette blobs (aerial haze — intentionally grey).
+3. Mist band: PALE, soft dithered edges.
+4. Near canopy: SAGE_D silhouettes, bigger shapes, slight overlap variety.
+5. Optional near-mist strip at the playfield floor.
+Shapes: fewer, larger, hand-feeling silhouettes (avoid obvious stacked
+ellipses); ~20% screen-height variation so parallax reads during climbs.
+God rays + fireflies stay as sparse in-scene effects (amber, palette glow
+core), NOT post-processing. Existing Backdrop.gd crossfade machinery stays.
+
+## 6. Phase 5 — Gimmick/effect recolor
+
+Wind streaks, crumble cracks, biome banner, tongue: audit against WOODS16
+(and each biome's palette later). Tongue stays high-contrast (it's the
+title mechanic — pink/red exempt like the frog if needed for readability).
+
+## 7. Hand-polish handoff (Aseprite loop)
+
+Critical process rule: scripts own the art only until the user starts
+hand-editing. Transition per file:
+1. I regenerate `woods_tiles8.png` etc. until we're happy with structure.
+2. User opens `mockups/aseprite/woods_tiles8.aseprite` (palette attached),
+   polishes, exports PNG over `assets/tiles/woods8.png`.
+3. From that moment the .aseprite is SOURCE OF TRUTH for that sheet; the
+   python generator is reference-only. Mark the transition in §9 progress
+   log so no script clobbers hand work. (Batch export:
+   `aseprite -b file.aseprite --save-as out.png`.)
+
+## 8. Per-biome rollout (after Woods slice is gorgeous)
+
+Demo needs Woods + Ruins gorgeous (game-vision memory). For each biome:
+1. Pick its 16-color Resurrect-64 subset → `mockups/palettes/<biome>.gpl`.
+   Starting points — Ruins: wine/dusk purples + amber accents around
+   `45293f 753c54 a24b6f 6b3e75` family; keep greens minimal. Cliffs:
+   wind-stone teals/greys. Peak: ice blues `4d65b4 4d9be6 8fd3ff c7dcd0`.
+2. One signature motif per biome (Ruins: broken arches/bricks in crust;
+   Cliffs: strata lines; Peak: ice sheen pixels on lips).
+3. Recolor the 8px family via palette swap (generator param or Aseprite
+   palette remap) + motif tiles. Same grammar everywhere = coherence.
+4. Update `World.gd INTERIOR_COL` + `BACK_MOD` to match each palette.
+5. Mock ONE screen per biome (reuse `woods_mock.py` machinery) before
+   committing tiles.
+
+## 9. Progress log (append here)
+
+- 2026-07-04: Mockup exploration A-P done. P_celeste locked. WOODS16 +
+  woods.gpl written. 8px autotile family v1 (39 tiles) + simulated-autotile
+  assembly proof done. Phases 1-2 not started. Aseprite pipeline verified.
+  Working tree still has uncommitted pre-overhaul changes (quantized
+  textures etc., backups in old session scratchpad) — consider committing
+  current state before Phase 2 touches World.tscn.
+
+## 10. Command cheat sheet
+
+```powershell
+# regen all mocks (or just P)
+python G:\GameDev\Tongue\mockups\woods_mock.py            # (script lives in mockups/, sync from scratchpad copy is done)
+python G:\GameDev\Tongue\mockups\woods_mock.py --only-p
+# regen 8px tile family + assembly proof
+python G:\GameDev\Tongue\mockups\woods_tiles8.py
+# convert any png to palette-locked aseprite
+C:\git\aseprite\build\bin\aseprite.exe -b IN.png --color-mode indexed `
+  --palette G:\GameDev\Tongue\mockups\palettes\woods.gpl --save-as OUT.aseprite
+# in-game screenshot (Woods spawn)
+G:\GameDev\Godot_v4.7-stable_win64.exe --path G:\GameDev\Tongue res://Main.tscn -- --shot
+```
