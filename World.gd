@@ -12,6 +12,7 @@ extends Node2D
 # Game.gd reads: level_spawn, goal_pos, anchor_knobs, warp_points, flies, fly_total.
 
 const Biome := preload("res://Biome.gd")
+const WorldSkinScript := preload("res://WorldSkin.gd")
 const SOLID_LAYERS := ["Woods", "Ruins", "Cliffs", "Peak", "Castle", "Storm", "Ice"]
 # interior-wall colour per band (index-aligned with Biome.BANDS): the dark inside
 # of the tower seen through punched openings, so holes read as depth, not sky
@@ -37,6 +38,7 @@ const CRUMBLE_FLOOR_DELAY := 0.5   # standing this long collapses the tile
 const CRUMBLE_RESPAWN := 4.0       # the tile grows back after this
 var _crumbling := {}               # instance_id|cell -> {layer, cell, t}
 var _respawns: Array = []          # collapsed tiles waiting to come back
+var _skins := {}                   # solid layer instance_id -> WorldSkin
 
 # gentle shade on the "*Back" fill layers: they hold the tower's wall mass
 # (platform shelves live in the solid layers), so dimming them slightly makes
@@ -79,6 +81,25 @@ func _ready() -> void:
 		flies.append({"pos": f.position, "caught": false})
 	fly_total = flies.size()
 	_build_interior()
+	_build_skins()
+
+# Generated 8px visual skin over the collision tilemaps (ART_PLAN.md Phase 2).
+# Woods only for now; other biomes keep their painted tile art until their
+# 8px families exist (§8 rollout). Runtime-only: in the editor you paint on
+# the collision layers and see their own art.
+func _build_skins() -> void:
+	var solid := get_node_or_null("Woods") as TileMapLayer
+	if not solid:
+		return
+	var back := get_node_or_null("WoodsBack") as TileMapLayer
+	var skin: WorldSkin = WorldSkinScript.new()
+	skin.name = "WoodsSkin"
+	add_child(skin)
+	skin.build(solid, back, BACK_MOD.get("WoodsBack", Color.WHITE))
+	solid.self_modulate.a = 0.0   # hide source art; collision stays live
+	if back:
+		back.self_modulate.a = 0.0
+	_skins[solid.get_instance_id()] = skin
 
 # Fill wall-face openings with a dark interior, drawn behind every tile layer.
 # A cell reads as "inside the wall" when it sits in a narrow horizontal gap
@@ -169,13 +190,20 @@ func _physics_process(delta: float) -> void:
 					"src": tl.get_cell_source_id(cell), "atlas": tl.get_cell_atlas_coords(cell),
 					"alt": tl.get_cell_alternative_tile(cell)})
 				tl.erase_cell(cell)
+				_refresh_skin(tl, cell)
 			_crumbling.erase(key)
 	for i in range(_respawns.size() - 1, -1, -1):
 		var r: Dictionary = _respawns[i]
 		r["t"] -= delta
 		if r["t"] <= 0.0:
 			(r["layer"] as TileMapLayer).set_cell(r["cell"], r["src"], r["atlas"], r["alt"])
+			_refresh_skin(r["layer"], r["cell"])
 			_respawns.remove_at(i)
+
+func _refresh_skin(tl: TileMapLayer, cell: Vector2i) -> void:
+	var skin: WorldSkin = _skins.get(tl.get_instance_id())
+	if skin:
+		skin.refresh_cell_region(cell)
 
 # grapple knob: a small circular StaticBody the tongue can stick to
 func _make_anchor(pos: Vector2, r: float) -> void:

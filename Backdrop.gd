@@ -52,10 +52,14 @@ var _cloud_list: Array = []   # each: { "n": Node2D, "x": float, "spd": float }
 var _t := 0.0
 
 # layer def = [texture, motion:Vector2, scale:float, vtile:float]  (vtile 0 = no v-tiling)
+# optional element 4 = per-layer modulate, element 5 = raw sky (skip gradient
+# smoothing + keep nearest filtering — for hard-banded pixel skies)
 # Woods, treated like the mountain scenes: a non-repeating backdrop (no vertical
 # tiling) so its gradient/trees never seam or cut. Sky pinned, trees near the horizon.
+# Sky = WOODS16 banded pixel sky (P_celeste spec); mist trees stay until the
+# Phase 4 backdrop paint pass replaces them.
 func _woods() -> Array: return [
-	[preload("res://assets/bg/mist-back.png"),       Vector2(0.04, 0.00), 3.4, 0.0],
+	[preload("res://assets/bg/woods-sky.png"),       Vector2(0.04, 0.00), 3.4, 0.0, Color.WHITE, true],
 	[preload("res://assets/bg/mist-back-trees.png"), Vector2(0.08, 0.05), 3.2, 0.0],
 	[preload("res://assets/bg/mist-tree.png"),       Vector2(0.14, 0.10), 3.0, 0.0],
 ]
@@ -121,7 +125,8 @@ func _build(start: float, defs: Array, fill: float, span: float) -> void:
 		# gradients sampled from the art — the source pngs are tiny gradients that
 		# band badly when scaled up with nearest filtering
 		var is_sky: bool = (d[1] as Vector2).y == 0.0
-		if is_sky:
+		var raw_sky: bool = d.size() > 5 and d[5]
+		if is_sky and not raw_sky:
 			tex = _smooth_sky(tex, scl)
 		var w := tex.get_width() * scl
 		var pl := ParallaxLayer.new()
@@ -133,7 +138,7 @@ func _build(start: float, defs: Array, fill: float, span: float) -> void:
 			var spr := Sprite2D.new()
 			spr.texture = tex
 			spr.centered = false
-			spr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if is_sky \
+			spr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if (is_sky and not raw_sky) \
 				else CanvasItem.TEXTURE_FILTER_NEAREST
 			spr.scale = Vector2(scl, scl)
 			spr.position = Vector2(i * w, 0)

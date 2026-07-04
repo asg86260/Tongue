@@ -245,6 +245,27 @@ Demo needs Woods + Ruins gorgeous (game-vision memory). For each biome:
   Working tree still has uncommitted pre-overhaul changes (quantized
   textures etc., backups in old session scratchpad) — consider committing
   current state before Phase 2 touches World.tscn.
+- 2026-07-04 (later): pre-overhaul tree committed (34ba71d). **Phase 1 done**:
+  crust = 4px band from each open face (thin shelves keep dark cores), nub
+  rates 0.15/0.10 + harder corner rounding on 3-open cells, 4 top-edge
+  variants, flower/stone deco tiles (paint-time, 8%). **Phase 2 done**:
+  `woods_tiles8.py --emit-map` → `assets/tiles/woods8.png` +
+  `assets/tiles/woods8_map.gd` (Woods8Map: mask→atlas coords + shared rates).
+  `WorldSkin.gd` builds the skin TileSet **in code** from Woods8Map (no
+  .tres — deviation from §3 step 2, map file is the single source of truth)
+  and paints SolidSkin/BackSkin TileMapLayers; all rng is hash(cell)-keyed
+  so refresh is deterministic. World.gd `_build_skins()` (runtime only,
+  Woods only), hides source art via self_modulate.a=0, crumble erase/respawn
+  call `_refresh_skin`. Probes: `tests/probe_skin.gd`,
+  `tests/probe_crumble.gd` (PASS: counts restore exactly). Backdrop v1:
+  `mockups/woods_sky.py` → `assets/bg/woods-sky.png` banded WOODS16 sky,
+  Backdrop.gd got a raw-sky def flag (skips gradient smoothing, keeps
+  nearest). Judged vs P mock at spawn: terrain groups with the mock; old
+  tile-decor trees/bushes are gone with the hidden source art (Phase 3 will
+  replace them); mist trees still temporary (Phase 4). Gotcha: map file must
+  be UTF-8 — a cp1252 em-dash silently killed the whole script chain once.
+  Next: Phase 3 props (trees/bushes/vines), judge lips in motion while
+  swinging (thicken grass to 4px if thin).
 
 ## 10. Command cheat sheet
 
