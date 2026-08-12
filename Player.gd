@@ -8,32 +8,42 @@ extends RigidBody2D
 # Game reads this node's public state (tstate, tlen, anchor, mouth, trail, ...) to draw.
 
 # ---- TUNING (the whole game is in these numbers) ----
-const MAX_LEN := 400.0       # hard cap on how far the tongue can reach to stick
-const SPRING_K := 55.0       # pull strength per pixel of stretch (elastic tongue)
-const DAMP := 5.0            # radial damping (kills jitter/bounce)
-const CONTRACT_SPEED := 240.0 # px/sec the tongue reels in after sticking (higher = quicker pull)
-const PULL_FACTOR := 0.60    # reels in to this fraction of grab length
-const CAP_STIFFEN := 5.0     # rope gets this much stiffer past its max (grab) length
-const AIR_NUDGE := 380.0     # small left/right air control while swinging
-const AIR_STRAFE_MAX := 190.0 # cap on horizontal speed you can build by strafing in free air
-const BODY_MASS := 1.0
-const TONGUE_SPEED := 2600.0 # px/sec the tongue shoots out & retracts (its travel time)
-const JUMP_IMPULSE := 560.0  # frog-leap takeoff speed (px/s upward)
-const JUMP_DIR := 110.0      # horizontal kick added to a leap when holding A/D
-const JUMP_HSPEED_MAX := 220.0 # cap on horizontal takeoff speed (tames a running jump)
-const WALK_SPEED := 95.0     # ground stroll
-const RUN_SPEED := 215.0     # ground sprint (hold A/D)
-const GROUND_ACCEL := 1400.0 # how fast ground speed ramps (px/s^2)
-const RUN_ANIM_AT := 150.0   # |vx| above this shows the run animation
-const BODY_RADIUS := 18.0
+# POST-RESCALE UNITS (T0, docs/COORDINATES.md §3.2). 1 cell = 16 px, 1 m = 40 px.
+# Each constant's DIMENSION decides its factor, not its name: lengths, velocities,
+# accelerations and forces took x 5/13; SPRING_K (M·T⁻²) and DAMP (M·T⁻¹) have
+# a = 0 and are INVARIANT; times and ratios are invariant. Do not "finish the
+# job" by dividing the ones left alone.
+const MAX_LEN := 153.846154   # L — hard cap on how far the tongue can reach to stick
+const SPRING_K := 55.0       # M·T⁻² — INVARIANT. Pull force per px of stretch (elastic tongue)
+const DAMP := 5.0            # M·T⁻¹ — INVARIANT. Radial damping (kills jitter/bounce)
+const CONTRACT_SPEED := 92.307692 # L·T⁻¹ px/sec the tongue reels in after sticking
+const PULL_FACTOR := 0.60    # — reels in to this fraction of grab length
+const CAP_STIFFEN := 5.0     # — rope gets this much stiffer past its max (grab) length
+const AIR_NUDGE := 146.153846 # M·L·T⁻² small left/right air control while swinging
+const AIR_STRAFE_MAX := 73.076923 # L·T⁻¹ cap on horizontal speed strafing can build in free air
+const BODY_MASS := 1.0       # M — INVARIANT (mass is held fixed; that is what makes force scale like length)
+const TONGUE_SPEED := 1000.0 # L·T⁻¹ px/sec the tongue shoots out & retracts (2600 x 5/13, exact)
+const JUMP_IMPULSE := 215.384615 # L·T⁻¹ — a VELOCITY despite the name (written to linear_velocity.y).
+                                 # Moves jointly with project.godot's default_gravity: scaling one
+                                 # without the other is what breaks apex-in-cells and airtime-in-ticks.
+const JUMP_DIR := 42.307692  # L·T⁻¹ horizontal kick added to a leap when holding A/D
+const JUMP_HSPEED_MAX := 84.615385 # L·T⁻¹ cap on horizontal takeoff speed (tames a running jump)
+const WALK_SPEED := 36.538462 # L·T⁻¹ ground stroll
+const RUN_SPEED := 82.692308 # L·T⁻¹ ground sprint (hold A/D)
+const GROUND_ACCEL := 538.461538 # L·T⁻² how fast ground speed ramps (px/s^2)
+const RUN_ANIM_AT := 57.692308 # L·T⁻¹ |vx| above this shows the run animation
+const BODY_RADIUS := 7.0     # L — PINNED to an integer (naive 18 x 5/13 = 6.923077).
+                             # r=8 would match the 16 px sprite but jams a 1-cell chimney;
+                             # r=7 leaves 2 px of clearance. THE one definition site.
 const FROG_DIR := "res://assets/FROGLET_16x16_Sprite/green/PNG/"
 
 # ---- zone gimmicks (per-band params live in Biome.BANDS) ----
 const Biome := preload("res://Biome.gd")
-const SPAWN_Y := -40.0
-const CRUMBLE_TIME := 1.15   # crumble-grip zones: a grip lets go this long after you stick
-const ICE_TRACTION := 0.045  # ground accel multiplier on "ice" tiles (near-zero grip)
-const WET_SAG := 42.0        # wet-grip zones: px/sec the rope stretches while attached
+const Coords := preload("res://src/contracts/Coords.gd")
+const SPAWN_Y := -15.0       # L — PINNED integer (naive -40 x 5/13 = -15.384615)
+const CRUMBLE_TIME := 1.15   # T — INVARIANT. Crumble-grip zones: a grip lets go this long after you stick
+const ICE_TRACTION := 0.045  # — INVARIANT. Ground accel multiplier on "ice" tiles (near-zero grip)
+const WET_SAG := 16.153846   # L·T⁻¹ wet-grip zones: px/sec the rope stretches while attached
 
 var controller            # the Game node (juice/catch callbacks + phase flags)
 var active := true        # false while god-cam or after winning (stops control logic)
@@ -68,7 +78,7 @@ var was_grounded := false
 var grounded := false
 var land_squash := 0.0          # brief squash-onto-feet pop when landing
 var frog: AnimatedSprite2D
-var frog_base_scale := Vector2(2.6, 2.6)
+var frog_base_scale := Vector2(1, 1)   # 16 px sprite, 16 px cell — 1:1 post-rescale
 var _frog_tex_cache := {}   # sheet name -> imported Texture2D
 var trail: Array[Vector2] = []
 # ---- fly eating ----
@@ -78,8 +88,8 @@ var chomp := 0.0              # swallow-squash timer, decays
 
 func _ready() -> void:
 	mass = BODY_MASS
-	linear_damp = 0.15
-	angular_damp = 2.0
+	linear_damp = 0.15   # T⁻¹ — INVARIANT under the rescale
+	angular_damp = 2.0   # T⁻¹ — INVARIANT under the rescale
 	can_sleep = false
 	collision_layer = 2
 	collision_mask = 1
@@ -95,7 +105,7 @@ func _ready() -> void:
 	contact_monitor = true
 	var cs := CollisionShape2D.new()
 	var shape := CircleShape2D.new()
-	shape.radius = 18.0
+	shape.radius = BODY_RADIUS   # one definition site — never re-state the literal
 	cs.shape = shape
 	add_child(cs)
 	_build_frog()
@@ -152,7 +162,7 @@ func _build_frog() -> void:
 	frog.sprite_frames = frames
 	frog.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST  # crisp pixels
 	frog.scale = frog_base_scale
-	frog.position = Vector2(0, -3)   # nudge so the frog's feet sit on the body's base
+	frog.position = Vector2(0, -1)   # nudge so the frog's feet sit on the body's base
 	frog.z_index = 1
 	frog.play("idle")
 	add_child(frog)
@@ -160,16 +170,21 @@ func _build_frog() -> void:
 func is_grounded() -> bool:
 	var space := get_world_2d().direct_space_state
 	var from := global_position
-	var q := PhysicsRayQueryParameters2D.create(from, from + Vector2(0, BODY_RADIUS + 7.0), 1)
+	# ray extension PINNED to 3 (naive 7 x 5/13 = 2.692308). It reaches 0.625 cells
+	# below the centre against 0.600962 pre, so this test fires ~0.29 ticks earlier
+	# on descent — which is why airtime is gated on the centre plane, not on this.
+	var q := PhysicsRayQueryParameters2D.create(from, from + Vector2(0, BODY_RADIUS + 3.0), 1)
 	q.exclude = [get_rid()]
 	ground_hit = space.intersect_ray(q)
 	return not ground_hit.is_empty()
 
-# which cell a physics hit landed on. Position-based (nudged 4px past the surface
+# which cell a physics hit landed on. Position-based (nudged 2px past the surface
 # along the normal) — body-RID mapping is unreliable with merged physics quadrants.
+# The nudge is PINNED to 2 (naive 4 x 5/13 = 1.538462): it must land at least 1 px
+# inside a 16 px tile, and 2 is the smallest safe integer.
 static func tile_cell_of(hit: Dictionary) -> Vector2i:
 	var tl := hit.get("collider") as TileMapLayer
-	var p: Vector2 = (hit["position"] as Vector2) - (hit.get("normal", Vector2.UP) as Vector2) * 4.0
+	var p: Vector2 = (hit["position"] as Vector2) - (hit.get("normal", Vector2.UP) as Vector2) * 2.0
 	return tl.local_to_map(tl.to_local(p))
 
 # what kind of tile a physics hit landed on ("" = plain terrain or not a tile)
@@ -210,7 +225,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	gtime += delta
-	var band: Dictionary = Biome.band((SPAWN_Y - global_position.y) / 100.0)
+	var band: Dictionary = Biome.band((SPAWN_Y - global_position.y) / Coords.PX_PER_M)
 
 	# tongue recharges the moment you touch ground (one tongue per airtime)
 	grounded = is_grounded()
@@ -221,7 +236,7 @@ func _physics_process(delta: float) -> void:
 	# CRUMBLE floors: standing on a marked tile starts its collapse (rumble = telegraph)
 	if ground_surface == "crumble":
 		controller.world.touch_crumble(ground_hit["collider"], tile_cell_of(ground_hit))
-		controller.add_shake(1.2)
+		controller.add_shake(0.461538)
 
 	# fire on click edge / release to let go
 	var pressed := Input.is_action_pressed("fire")
@@ -255,10 +270,10 @@ func _physics_process(delta: float) -> void:
 				# slips off: "nostick" tiles anywhere, or ANY terrain in anchors-only
 				# zones (frozen stone rejects the tongue — aim for the knobs)
 				var slips: bool = hit_surface == "nostick" or \
-					(hit_is_tile and Biome.band((SPAWN_Y - anchor.y) / 100.0).get("anchors_only", false))
+					(hit_is_tile and Biome.band((SPAWN_Y - anchor.y) / Coords.PX_PER_M).get("anchors_only", false))
 				if tlen >= d and slips:
 					tstate = 3   # snap back, tongue not spent
-					controller.add_shake(2.0)
+					controller.add_shake(0.769231)
 					controller.play_sfx("stick")
 				elif tlen >= d:    # tip reached the target -> now it sticks
 					grab_len = d
@@ -268,7 +283,7 @@ func _physics_process(delta: float) -> void:
 					tstate = 2
 					if not grounded:
 						has_tongue = false   # a SUCCESSFUL airborne grab is your one per jump
-					controller.add_shake(7.0)
+					controller.add_shake(2.692308)
 					controller.play_sfx("stick")
 			elif tlen >= MAX_LEN:  # whiffed -> snap back
 				tstate = 3
@@ -289,11 +304,11 @@ func _physics_process(delta: float) -> void:
 		attach_t += delta
 		if band["crumble_grips"]:
 			if attach_t > CRUMBLE_TIME * 0.62:
-				controller.add_shake(1.6)           # telegraph: it's about to give
+				controller.add_shake(0.615385)           # telegraph: it's about to give
 			if attach_t > CRUMBLE_TIME:
 				attached = false
 				tstate = 0
-				controller.add_shake(6.0)
+				controller.add_shake(2.307692)
 				controller.play_sfx("stick")
 		# STORM gimmick — wet grips: the soaked rope keeps stretching, so a held
 		# swing slowly sags away from the anchor. Swing through fast or sink.
@@ -361,16 +376,16 @@ func _physics_process(delta: float) -> void:
 	var fvel := linear_velocity
 	if ix != 0.0:
 		face_dir = Vector2(ix, 0.0)               # snap immediately to A/D
-	elif not grounded and fvel.length() > 60.0:
+	elif not grounded and fvel.length() > 23.076923:
 		face_dir = face_dir.lerp(fvel.normalized(), 0.12)
 	if face_dir.length() < 0.01:
 		face_dir = Vector2.RIGHT
 	face_dir = face_dir.normalized()
 
 	# landing pop: squash onto the feet the instant we touch down
-	if grounded and not was_grounded and fvel.y > 30.0:
+	if grounded and not was_grounded and fvel.y > 11.538462:
 		land_squash = 0.45
-		controller.add_shake(3.5)
+		controller.add_shake(1.346154)
 	was_grounded = grounded
 	land_squash = move_toward(land_squash, 0.0, delta * 2.4)
 
@@ -403,18 +418,20 @@ func _update_frog() -> void:
 	elif not grounded:
 		if attached:
 			# swinging: legs-extended when carrying speed, relaxed/standing when hanging still
-			want = "fly" if linear_velocity.length() > 80.0 else "idle"
+			want = "fly" if linear_velocity.length() > 30.769231 else "idle"
 		else:
 			want = "fly"         # free flight (jumping/falling) = legs extended
 	elif land_squash > 0.05:
 		want = "duck"            # just landed
 	elif vx > RUN_ANIM_AT:
 		want = "run"
-	elif vx > 12.0:
+	elif vx > 4.615385:
 		want = "walk"
 	else:
 		want = "idle"
 	if frog.animation != want:
 		frog.play(want)
 	# mouth: front of the frog, where the tongue fires from
-	mouth = global_position + face_dir * 16.0 + Vector2(0, -2)
+	# PINNED integers (naive 16 x 5/13 = 6.153846, -2 x 5/13 = -0.769231):
+	# this is the _fire ray origin, so it stays on the pixel grid.
+	mouth = global_position + face_dir * 6.0 + Vector2(0, -1)

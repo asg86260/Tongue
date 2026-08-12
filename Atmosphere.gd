@@ -5,7 +5,20 @@ extends Control
 # green spores (Woods) → cold mist (Ruins) → warm embers (Cliffs) → blowing sand (Peak).
 
 const Biome := preload("res://Biome.gd")
-const SPAWN_Y := -40.0
+const Coords := preload("res://src/contracts/Coords.gd")
+
+# ---------------------------------------------------------------------------
+# THIS FILE DRAWS IN SCREEN SPACE — read docs/COORDINATES.md 3.7 before editing.
+# T0's coordinate rescale converted exactly TWO things here: SPAWN_Y (a world
+# length) and the /100.0 metre divisor (now Coords.PX_PER_M). NOTHING ELSE.
+# Every mote number below (r, spd, amp, the streak 30+50, 71/137/26/360/90, the
+# 0.18 vignette fraction) is measured against the VIEWPORT, so it follows L7's
+# 1100x760 -> 480x270 change: 0.4364 horizontal, 0.3553 vertical - anisotropic,
+# and NOT the world factor 5/13 = 0.3846. The cam.x/cam.y * 0.18 coupling is
+# mixed (screen px)/(world px) and is not invariant either. All of it is
+# re-authored with the art under L7/L58. Do not divide any of it by 2.6.
+# ---------------------------------------------------------------------------
+const SPAWN_Y := -15.0
 
 # mote colour + horizontal wind come from the zone table (Biome.BANDS)
 
@@ -37,7 +50,7 @@ func _ready() -> void:
 func _process(d: float) -> void:
 	t += d
 	if target:
-		_idx = Biome.index((SPAWN_Y - target.global_position.y) / 100.0)
+		_idx = Biome.index((SPAWN_Y - target.global_position.y) / Coords.PX_PER_M)
 		_col = _col.lerp(Biome.BANDS[_idx]["mote_col"], clampf(d * 1.5, 0.0, 1.0))
 		_wind = lerpf(_wind, Biome.BANDS[_idx]["mote_wind"], clampf(d * 1.5, 0.0, 1.0))
 	queue_redraw()

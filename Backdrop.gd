@@ -15,7 +15,29 @@ extends ParallaxBackground
 # is the exception: its tree layers tile vertically (with a gap so foliage isn't clipped).
 
 const Biome := preload("res://Biome.gd")
-const SPAWN_Y := -40.0
+const Coords := preload("res://src/contracts/Coords.gd")
+
+# ---------------------------------------------------------------------------
+# COORDINATE SPACES IN THIS FILE — read docs/COORDINATES.md 3.7 before editing.
+# T0's coordinate rescale converted exactly TWO things here: SPAWN_Y (a world
+# length) and the /100.0 metre divisors (now Coords.PX_PER_M). NOTHING ELSE.
+# Every other constant below is one of:
+#   * SCREEN space (layer scales, the /760.0 fill, the 1800.0 span floor,
+#     silhouette jitter, cloud radii, xr, wrapf, cloud speeds) - these follow
+#     L7's viewport change 1100x760 -> 480x270, which is 0.4364 horizontal and
+#     0.3553 vertical: ANISOTROPIC, and NOT the world factor 5/13 = 0.3846.
+#   * METRES (PROFILE's height column, WORLD_TOP_M, FADE_M, the 9->158 m cloud
+#     band, the silhouette top/fade metres) - the metre is a LABEL (L42), so
+#     these are re-authored, never converted. Converting one AND relabelling
+#     the metre applies the 4% shift twice.
+#   * MIXED (screen px)/(world px): every ParallaxLayer.motion_scale, including
+#     M_RIDGE / M_MASSIF / M_CLOUD. These are NOT invariant either - under the
+#     rescale alone they need x2.6, and with L7's viewport x1.13455 (x) /
+#     x0.92368 (y).
+# All three are re-authored with the art under L7/L58. Dividing any of them by
+# 2.6 looks right and is wrong.
+# ---------------------------------------------------------------------------
+const SPAWN_Y := -15.0
 const FADE_M := 4.0   # crossfade over the last 4m before a biome's start height
 
 # World-anchored depth (drawn OVER the pinned vistas — they are nearer):
@@ -251,8 +273,8 @@ func _silhouette(motion: Vector2, xc: float, mul: float, top_m: float, haze_amt:
 			w1 *= maxf(1.0 - h1 / top_m, 0.0)
 		if w0 < 8.0 and w1 < 8.0:
 			continue
-		var y0 := (SPAWN_Y - h0 * 100.0) * motion.y
-		var y1 := (SPAWN_Y - h1 * 100.0) * motion.y
+		var y0 := (SPAWN_Y - h0 * Coords.PX_PER_M) * motion.y
+		var y1 := (SPAWN_Y - h1 * Coords.PX_PER_M) * motion.y
 		var p := Polygon2D.new()
 		p.polygon = PackedVector2Array([
 			Vector2(xc - w0 - jl[i], y0), Vector2(xc + w0 + jr[i], y0),
@@ -280,7 +302,7 @@ func _cloud_layer(vp: Vector2) -> void:
 		var puff := CanvasGroup.new()
 		var xr := rng.randf_range(340.0, 980.0) * side
 		side = -side
-		puff.position = Vector2(xr, (SPAWN_Y - h * 100.0) * M_CLOUD.y)
+		puff.position = Vector2(xr, (SPAWN_Y - h * Coords.PX_PER_M) * M_CLOUD.y)
 		var col: Color = Color.WHITE.lerp(Biome.band(h)["mote_col"], 0.30)
 		puff.self_modulate = Color(col.r, col.g, col.b, 0.52)
 		var r0 := rng.randf_range(60.0, 115.0)
@@ -306,7 +328,7 @@ func _process(_d: float) -> void:
 		(cl["n"] as Node2D).position.x = wrapf(cl["x"] + _t * cl["spd"], -1350.0, 1350.0)
 	if not target:
 		return
-	var hm := (SPAWN_Y - target.global_position.y) / 100.0
+	var hm := (SPAWN_Y - target.global_position.y) / Coords.PX_PER_M
 	for i in _biomes.size():
 		var b: Dictionary = _biomes[i]
 		var a := 1.0

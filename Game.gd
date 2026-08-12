@@ -11,10 +11,12 @@ const WinScreenScene := preload("res://WinScreen.gd")
 const BackdropScene := preload("res://Backdrop.gd")
 const AtmosphereScene := preload("res://Atmosphere.gd")
 const Biome := preload("res://Biome.gd")
+const Coords := preload("res://src/contracts/Coords.gd")
 
-const PIX := 2.6              # pixel-cell size for the chunky pixel-art draw helpers
-const GOAL_CATCH_R := 36.0    # tongue must touch this close to the goal fly to win
-const FLY_CATCH_R := 26.0     # tongue snag radius for collectible flies
+const PIX := 1.0              # L - the pixel-art draw cell. PINNED: post-rescale one
+                              # art pixel IS one world pixel (16 px sprite, 16 px cell).
+const GOAL_CATCH_R := 13.846154  # L - tongue must touch this close to the goal fly to win
+const FLY_CATCH_R := 10.0     # L - tongue snag radius for collectible flies (26 x 5/13, exact)
 
 var world: Node2D
 var player: PlayerScene
@@ -27,18 +29,20 @@ var _banner_t := 0.0
 var start_y := 0.0
 var best := 0.0
 # ---- height milestones ----
-const MILESTONE_M := 10        # draw a marker line every this many metres (100px = 1m)
+const MILESTONE_M := 10        # metres - a LABEL, re-authored not converted (L42).
+                               # At 40 px/m the spacing is 400 post px, so milestones now
+                               # sit 4% further apart relative to the terrain.
 var start_best := 0            # the saved best height at run start (for the "new best" flourish)
 var milestone_reached := 0     # highest milestone metre we've already celebrated this run
 var beat_best := false         # fired the "new best" flourish yet?
 var best_flash := 0.0          # HUD "NEW BEST" banner timer
 # ---- run / goal state ----
 var goal_pos := Vector2.ZERO
-var goal_r := 46.0
+var goal_r := 17.692308   # L - DRAWN halo only; the real catch radius is GOAL_CATCH_R
 var flies: Array = []         # each {pos:Vector2, caught:bool} — snag with the tongue
 var fly_count := 0
 var fly_total := 0
-var level_spawn := Vector2(0, -40)   # where the frog starts (set from level data)
+var level_spawn := Vector2(0, -15)   # where the frog starts (set from level data)
 var won := false
 var run_started := false
 var run_time := 0.0
@@ -213,7 +217,7 @@ func _build_sfx() -> void:
 	sfx_eat = _tone_player(_wav(s4), -4.0)
 
 func _height() -> int:
-	return int((start_y - player.global_position.y) / 100.0)
+	return int((start_y - player.global_position.y) / Coords.PX_PER_M)
 
 # ---- callbacks the Player uses ----
 func add_shake(amount: float) -> void:
@@ -235,23 +239,23 @@ func catch_at(tip: Vector2) -> int:
 	for f in flies:
 		if not f["caught"] and tip.distance_to(f["pos"]) < FLY_CATCH_R:
 			f["caught"] = true
-			add_shake(4.0)
+			add_shake(1.538462)
 			play_sfx("stick")
 			return 1
 	if tip.distance_to(goal_pos) < GOAL_CATCH_R:
 		win_time = run_time          # freeze the clock at the catch (the skill moment)
-		add_shake(8.0)
+		add_shake(3.076923)
 		play_sfx("stick")
 		return 2
 	return 0
 
 # the carried fly reached the mouth — swallow it (belly puff handled on the Player)
 func gulp(is_goal: bool, mouth_pos: Vector2) -> void:
-	add_shake(4.0)
+	add_shake(1.538462)
 	if is_goal:
 		won = true
 		player.active = false
-		add_shake(16.0)
+		add_shake(6.153846)
 		play_sfx("win")
 		var h := _height()
 		var new_best := h > Save.best_height or Save.best_time == 0.0 or win_time < Save.best_time
@@ -263,6 +267,7 @@ func gulp(is_goal: bool, mouth_pos: Vector2) -> void:
 
 func _physics_process(delta: float) -> void:
 	flap += delta
+	_update_shake(delta)   # on the tick clock, before any early return below
 	if Input.is_action_pressed("reset"):
 		Save.record_run(_height(), 0.0, false, fly_count)   # bank progress before wiping
 		get_tree().reload_current_scene()
@@ -281,13 +286,13 @@ func _physics_process(delta: float) -> void:
 	if not won:
 		if run_started:
 			run_time += delta
-		if not run_started and not player.is_grounded() and player.global_position.y < start_y - 30.0:
+		if not run_started and not player.is_grounded() and player.global_position.y < start_y - 11.538462:
 			run_started = true
 	if won:
 		queue_redraw()
 		return
 
-	var h := (start_y - player.global_position.y) / 100.0
+	var h := (start_y - player.global_position.y) / Coords.PX_PER_M
 	best = max(best, h)
 	_check_milestones(int(h))
 	queue_redraw()
@@ -296,12 +301,12 @@ func _physics_process(delta: float) -> void:
 func _check_milestones(hm: int) -> void:
 	while hm >= milestone_reached + MILESTONE_M:
 		milestone_reached += MILESTONE_M
-		add_shake(2.5)
+		add_shake(0.961538)
 		play_sfx("hop")
 	if not beat_best and start_best > 0 and hm > start_best:
 		beat_best = true
 		best_flash = 2.0
-		add_shake(8.0)
+		add_shake(3.076923)
 		play_sfx("win")
 
 func _warp_to(i: int) -> void:
@@ -332,7 +337,7 @@ func _freecam_update(delta: float) -> void:
 	if Input.is_action_pressed("move_up"):    v.y -= 1.0
 	if Input.is_action_pressed("move_down"):  v.y += 1.0
 	# pan speed scales inversely with zoom so it feels constant on screen
-	freecam.position += v * (1100.0 * delta / free_zoom)
+	freecam.position += v * (423.076923 * delta / free_zoom)
 	if Input.is_action_pressed("zoom_in"):  free_zoom = minf(free_zoom * (1.0 + delta * 1.6), 4.0)
 	if Input.is_action_pressed("zoom_out"): free_zoom = maxf(free_zoom * (1.0 - delta * 1.6), 0.06)
 	freecam.zoom = Vector2(free_zoom, free_zoom)
@@ -357,19 +362,21 @@ func _unhandled_input(event: InputEvent) -> void:
 func _draw_milestones() -> void:
 	# faint dotted height lines up the tower, labelled in metres (100px = 1m)
 	var font := ThemeDB.fallback_font
-	var top_m := int((start_y - goal_pos.y) / 100.0) + MILESTONE_M
+	var top_m := int((start_y - goal_pos.y) / Coords.PX_PER_M) + MILESTONE_M
 	var m := MILESTONE_M
 	while m <= top_m:
-		var y := start_y - m * 100.0
-		if absf(y - player.global_position.y) > 1000.0:   # off-screen: skip (draw cost)
+		var y := start_y - m * Coords.PX_PER_M
+		if absf(y - player.global_position.y) > 384.615385:   # off-screen: skip (draw cost)
 			m += MILESTONE_M
 			continue
 		var passed := _height() >= m
 		var line_col := Color(0.7, 0.9, 0.7, 0.14) if passed else Color(1, 1, 1, 0.07)
-		_pixel_line_dotted(Vector2(-420, y), Vector2(1, 0), 1340, line_col, 3)
+		_pixel_line_dotted(Vector2(-161.538462, y), Vector2(1, 0), 515.384615, line_col, 3)
 		if font:
-			draw_string(font, Vector2(-470, y + 5), "%dm" % m,
-				HORIZONTAL_ALIGNMENT_RIGHT, 44, 16, Color(0.8, 0.85, 0.9, 0.45))
+			# the trailing 16 is a FONT SIZE (screen space): re-authored with the HUD
+			# under L7, never divided by 2.6.
+			draw_string(font, Vector2(-180.769231, y + 1.923077), "%dm" % m,
+				HORIZONTAL_ALIGNMENT_RIGHT, 16.923077, 16, Color(0.8, 0.85, 0.9, 0.45))
 		m += MILESTONE_M
 
 func _draw() -> void:
@@ -382,17 +389,19 @@ func _draw() -> void:
 		for i in range(1, trail.size()):
 			var a := float(i) / trail.size()
 			var seg := (trail[i] - trail[i - 1]).length()
-			var bright: float = clamp(seg / 18.0, 0.0, 1.0)
+			var bright: float = clamp(seg / 6.923077, 0.0, 1.0)
 			if bright > 0.05:
 				_draw_tongue(trail[i - 1], trail[i],
-					Color(0.4, 0.85, 0.5, a * 0.5 * bright), 1.0 + a * 4.0)
+					Color(0.4, 0.85, 0.5, a * 0.5 * bright), 0.384615 + a * 1.538462)
 	# grapple-only knobs: glowing amber runes (aim here, don't land) — flicker + halo
 	# (the tower is ~190m of knobs now: only draw what's near the camera)
-	var pulse: float = 13.0 + sin(flap * 4.0) * 2.0
+	var pulse: float = 5.0 + sin(flap * 4.0) * 0.769231   # L (13 x 5/13 = 5.0, exact)
 	for kn in world.anchor_knobs:
-		if absf(kn.y - bpos.y) > 950.0 or absf(kn.x - bpos.x) > 1200.0:
+		if absf(kn.y - bpos.y) > 365.384615 or absf(kn.x - bpos.x) > 461.538462:
 			continue
-		var fl: float = 0.65 + 0.35 * sin(flap * 6.0 + kn.x * 0.07)   # torch flicker
+		# 0.182 has dimension L^-1 (phase per world pixel), so it MULTIPLIES by 2.6.
+		# Dividing it would stretch the flicker pattern 6.76x along the tower.
+		var fl: float = 0.65 + 0.35 * sin(flap * 6.0 + kn.x * 0.182)   # torch flicker
 		_pixel_dot(kn, 9, Color(0.95, 0.6, 0.2, 0.07 * fl))           # outer glow
 		_pixel_dot(kn, 6, Color(0.97, 0.68, 0.28, 0.10 * fl))         # inner glow
 		_pixel_ring(kn, pulse, Color(0.98, 0.72, 0.32, 0.9), 12)
@@ -403,35 +412,37 @@ func _draw() -> void:
 		if f["caught"]:
 			continue
 		var fp: Vector2 = f["pos"]
-		if absf(fp.y - bpos.y) > 950.0 or absf(fp.x - bpos.x) > 1200.0:
+		if absf(fp.y - bpos.y) > 365.384615 or absf(fp.x - bpos.x) > 461.538462:
 			continue
-		var ph: float = fp.x * 0.05
-		var cb := roundf(sin(flap * 3.5 + ph) * 4.0)
+		var ph: float = fp.x * 0.13   # L^-1 - MULTIPLIES by 2.6, same trap as the knob flicker
+		var cb := roundf(sin(flap * 3.5 + ph) * 1.538462)
 		var cpos := fp + Vector2(0, cb)
 		var cw: int = 1 if sin(flap * 30.0 + ph) > 0.0 else 2
 		_pixel_dot(cpos, 4, Color(0.8, 0.95, 0.6, 0.09))          # soft glow
-		_pixel_ring(cpos, 16.0, Color(0.8, 0.95, 0.6, 0.20), 10)   # faint catch halo
-		_pixel_dot(cpos + Vector2(-6, 0), cw, Color(0.8, 0.9, 1.0, 0.8))
-		_pixel_dot(cpos + Vector2(6, 0), cw, Color(0.8, 0.9, 1.0, 0.8))
+		# _pixel_ring takes a WORLD-PIXEL radius (it scales); _pixel_dot below takes a
+		# CELL COUNT (invariant). Adjacent helpers, opposite treatment.
+		_pixel_ring(cpos, 6.153846, Color(0.8, 0.95, 0.6, 0.20), 10)   # faint catch halo
+		_pixel_dot(cpos + Vector2(-2.307692, 0), cw, Color(0.8, 0.9, 1.0, 0.8))
+		_pixel_dot(cpos + Vector2(2.307692, 0), cw, Color(0.8, 0.9, 1.0, 0.8))
 		_pixel_dot(cpos, 1, Color(0.14, 0.14, 0.17))
 	# the carried fly: stuck to the tongue tip as it snaps back, wings buzzing in panic
 	if player.carrying and player.tstate == 3:
 		var mp := player.mouth + player.aim_dir * player.tlen
 		var mw: int = 1 if sin(flap * 60.0) > 0.0 else 2   # fast panicked flap
-		_pixel_dot(mp + Vector2(-5, 0), mw, Color(0.85, 0.92, 1.0, 0.9))
-		_pixel_dot(mp + Vector2(5, 0), mw, Color(0.85, 0.92, 1.0, 0.9))
+		_pixel_dot(mp + Vector2(-1.923077, 0), mw, Color(0.85, 0.92, 1.0, 0.9))
+		_pixel_dot(mp + Vector2(1.923077, 0), mw, Color(0.85, 0.92, 1.0, 0.9))
 		_pixel_dot(mp, 1, Color(0.12, 0.12, 0.15))
 	# the goal fly: bobbing pixel bug + flapping wings (gone once snatched/eaten)
 	if not player.carrying_goal and not won:
-		var bob := roundf(sin(flap * 3.0) * 6.0)
+		var bob := roundf(sin(flap * 3.0) * 2.307692)
 		var fpos := goal_pos + Vector2(0, bob)
 		var wing: int = 1 if sin(flap * 30.0) > 0.0 else 2   # 2-frame wing flap
 		_pixel_dot(fpos, 7, Color(0.7, 0.95, 0.5, 0.10))             # soft glow
 		_pixel_ring(fpos, goal_r, Color(0.55, 0.85, 0.4, 0.18), 28)   # catch halo (dotted)
-		_pixel_dot(fpos + Vector2(-9, 0), wing, Color(0.8, 0.9, 1.0, 0.8))
-		_pixel_dot(fpos + Vector2(9, 0), wing, Color(0.8, 0.9, 1.0, 0.8))
+		_pixel_dot(fpos + Vector2(-3.461538, 0), wing, Color(0.8, 0.9, 1.0, 0.8))
+		_pixel_dot(fpos + Vector2(3.461538, 0), wing, Color(0.8, 0.9, 1.0, 0.8))
 		_pixel_dot(fpos, 2, Color(0.14, 0.14, 0.17))
-		_pixel_dot(fpos + Vector2(0, -6), 1, Color(0.22, 0.22, 0.26))
+		_pixel_dot(fpos + Vector2(0, -2.307692), 1, Color(0.22, 0.22, 0.26))
 	# (the frog itself is an AnimatedSprite2D child of the Player body)
 	# reach cap ring + aim line (only when idle AND you still have your tongue)
 	if player.tstate == 0 and not won and player.has_tongue:
@@ -444,33 +455,33 @@ func _draw() -> void:
 		# stretch makes the tongue thinner + brighter, like it's under tension
 		var dist := bpos.distance_to(player.anchor)
 		var tension: float = clamp((dist - player.grab_len * player.PULL_FACTOR) / max(player.grab_len, 1.0), 0.0, 1.0)
-		var w: float = lerp(7.0, 3.0, tension)
+		var w: float = lerp(2.692308, 1.153846, tension)
 		var tc := col.lerp(Color(1.0, 0.7, 0.8), tension)
 		_draw_tongue(player.mouth, player.anchor, tc, w)
 		_pixel_dot(player.anchor, 2, tc)
 		_pixel_dot(player.anchor, 1, Color(1, 1, 1, 0.9))   # sticky tip highlight
 		# crumbling-grip zones: the grip visibly cracks, shudders and sheds debris before it gives
-		if Biome.band((level_spawn.y - player.anchor.y) / 100.0)["crumble_grips"] and player.attach_t > 0.12:
+		if Biome.band((level_spawn.y - player.anchor.y) / Coords.PX_PER_M)["crumble_grips"] and player.attach_t > 0.12:
 			var prog: float = clamp(player.attach_t / player.CRUMBLE_TIME, 0.0, 1.0)
-			var jit := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * prog * 3.0
+			var jit := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * prog * 1.153846
 			var n := 3 + int(prog * 4.0)
 			for i in n:
 				var ang := TAU * float(i) / float(n) + prog * 2.0
-				_draw_tongue(player.anchor + jit, player.anchor + jit + Vector2(cos(ang), sin(ang)) * (6.0 + prog * 16.0),
-					Color(0.55, 0.42, 0.32, 0.45 + 0.45 * prog), 2.0)
+				_draw_tongue(player.anchor + jit, player.anchor + jit + Vector2(cos(ang), sin(ang)) * (2.307692 + prog * 6.153846),
+					Color(0.55, 0.42, 0.32, 0.45 + 0.45 * prog), 0.769231)
 			if prog > 0.5:
-				_pixel_dot(player.anchor + Vector2(randf_range(-7.0, 7.0), prog * 12.0), 2, Color(0.5, 0.4, 0.3, 0.8))
+				_pixel_dot(player.anchor + Vector2(randf_range(-2.692308, 2.692308), prog * 4.615385), 2, Color(0.5, 0.4, 0.3, 0.8))
 	elif player.tstate == 1 or player.tstate == 3:
 		var tip: Vector2
 		if player.thit and player.tstate == 1:
 			tip = player.mouth + (player.anchor - player.mouth).normalized() * min(player.tlen, player.mouth.distance_to(player.anchor))
 		else:
 			tip = player.mouth + player.aim_dir * player.tlen
-		_draw_tongue(player.mouth, tip, col, 5.0)
+		_draw_tongue(player.mouth, tip, col, 1.923077)
 		_pixel_dot(tip, 2, col)
 
-# the tongue, rasterized into pixel blocks sized to match the frog's pixels (scale 2.6),
-# so it reads as part of the same pixel-art (no smooth anti-aliased line)
+# the tongue, rasterized into pixel blocks sized to match the frog's pixels (PIX = 1.0
+# post-rescale), so it reads as part of the same pixel-art (no smooth anti-aliased line)
 func _draw_tongue(from: Vector2, to: Vector2, col: Color, width: float) -> void:
 	var pix := PIX
 	var d := to - from
@@ -492,7 +503,8 @@ func _draw_tongue(from: Vector2, to: Vector2, col: Color, width: float) -> void:
 				seen[cell] = true
 				draw_rect(Rect2(cell.x * pix, cell.y * pix, pix, pix), col, true)
 
-# a round-ish blob of pixel cells (for tongue tips / sticky points)
+# a round-ish blob of pixel cells. `radius_cells` is a CELL COUNT and is INVARIANT
+# under the rescale - unlike _pixel_ring's `radius`, which is world pixels.
 func _pixel_dot(center: Vector2, radius_cells: int, col: Color) -> void:
 	var pix := PIX
 	var cx := int(floor(center.x / pix))
@@ -502,7 +514,8 @@ func _pixel_dot(center: Vector2, radius_cells: int, col: Color) -> void:
 			if dx * dx + dy * dy <= radius_cells * radius_cells + 1:
 				draw_rect(Rect2((cx + dx) * pix, (cy + dy) * pix, pix, pix), col, true)
 
-# a ring of pixel cells; pass `dots` > 0 for a spaced/dotted ring (cheaper, reads as a guide)
+# a ring of pixel cells; pass `dots` > 0 for a spaced/dotted ring (cheaper, reads as a
+# guide). `radius` here is WORLD PIXELS (dimension L) and scales - see _pixel_dot.
 func _pixel_ring(center: Vector2, radius: float, col: Color, dots := 0) -> void:
 	var pix := PIX
 	var steps: int = dots if dots > 0 else max(24, int(TAU * radius / pix))
@@ -523,20 +536,28 @@ func _pixel_line_dotted(from: Vector2, dir: Vector2, length: float, col: Color, 
 		var p := from + dir * (float(i) * pix)
 		draw_rect(Rect2(floor(p.x / pix) * pix, floor(p.y / pix) * pix, pix, pix), col, true)
 
+# Camera shake, on the PHYSICS clock (it used to decay in _process, so the shake
+# ladder was frame-rate dependent). Amplitudes are the exact x 5/13 values, NOT
+# rounded to whole pixels: rounding the constants would send the crumble-floor
+# rumble (1.2 -> 0.4615) to zero and collapse four cues onto one value, which is
+# a feel change. L9's "shake is integer" is a statement about the RENDERED
+# offset, so the rounding happens here, at the point of application.
+func _update_shake(d: float) -> void:
+	if not cam:
+		return
+	if shake > 0.019231:
+		cam.offset = Vector2(roundi(randf_range(-shake, shake)), roundi(randf_range(-shake, shake)))
+		shake = move_toward(shake, 0.0, d * 23.076923)
+	else:
+		cam.offset = Vector2.ZERO
+
 func _process(d: float) -> void:
-	# camera shake (applied on top of smoothing)
-	if cam:
-		if shake > 0.05:
-			cam.offset = Vector2(randf_range(-shake, shake), randf_range(-shake, shake))
-			shake = move_toward(shake, 0.0, d * 60.0)
-		else:
-			cam.offset = Vector2.ZERO
 	best_flash = max(best_flash - d, 0.0)
 	queue_redraw()
 
 	# biome gimmick banner: announce the active swing gimmick on entry, then fade out
 	if player and gimmick_banner:
-		var bi := Biome.index((level_spawn.y - player.global_position.y) / 100.0)
+		var bi := Biome.index((level_spawn.y - player.global_position.y) / Coords.PX_PER_M)
 		if bi != _last_biome:
 			_last_biome = bi
 			gimmick_banner.text = Biome.BANDS[bi]["banner"]

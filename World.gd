@@ -6,12 +6,13 @@ extends Node2D
 # Terrains tab to draw platforms; collision comes from the TileSet physics layer.
 # Markers/ holds the gameplay points:
 #   Spawn, Goal            — Marker2D
-#   Anchors/*              — Marker2D (grapple knobs; meta "radius", default 16)
+#   Anchors/*              — Marker2D (grapple knobs; meta "radius", default 6)
 #   Flies/*                — Marker2D (collectibles)
 #   Warps/*                — Marker2D (checkpoint warps, keys 1-N, sorted bottom→top)
 # Game.gd reads: level_spawn, goal_pos, anchor_knobs, warp_points, flies, fly_total.
 
 const Biome := preload("res://Biome.gd")
+const Coords := preload("res://src/contracts/Coords.gd")
 const WorldPropsScript := preload("res://WorldProps.gd")
 const SOLID_LAYERS := ["Woods", "Ruins", "Cliffs", "Peak", "Castle", "Storm", "Ice"]
 # interior-wall colour per band (index-aligned with Biome.BANDS): the dark inside
@@ -26,7 +27,7 @@ const INTERIOR_COL := [
 	Color(0.10, 0.11, 0.18),   # Ice
 ]
 
-var level_spawn := Vector2(0, -40)
+var level_spawn := Vector2(0, -15)
 var goal_pos := Vector2.ZERO
 var anchor_knobs: Array = []
 var warp_points: Array[Vector2] = []
@@ -34,8 +35,8 @@ var flies: Array = []
 var fly_total := 0
 
 # ---- crumbling floors (tiles painted with custom data surface="crumble") ----
-const CRUMBLE_FLOOR_DELAY := 0.5   # standing this long collapses the tile
-const CRUMBLE_RESPAWN := 4.0       # the tile grows back after this
+const CRUMBLE_FLOOR_DELAY := 0.5   # T — INVARIANT. Standing this long collapses the tile (72 ticks)
+const CRUMBLE_RESPAWN := 4.0       # T — INVARIANT. The tile grows back after this (576 ticks)
 var _crumbling := {}               # instance_id|cell -> {layer, cell, t}
 var _respawns: Array = []          # collapsed tiles waiting to come back
 
@@ -71,7 +72,7 @@ func _ready() -> void:
 	warp_points.clear()
 	flies.clear()
 	for a in m.get_node("Anchors").get_children():
-		_make_anchor(a.position, float(a.get_meta("radius", 16.0)))
+		_make_anchor(a.position, float(a.get_meta("radius", 6.0)))
 	var warps := m.get_node("Warps").get_children()
 	warps.sort_custom(func(x, y): return x.position.y > y.position.y)   # bottom→top
 	for w in warps:
@@ -99,14 +100,14 @@ func _build_props() -> void:
 # (solid within MAX_GAP to the left AND right) with solid overhead nearby —
 # so punched windows show the tower's dark inside instead of pale sky, while
 # wide ravines, sky channels and top notches stay open.
-const MAX_GAP := 6     # widest empty run (cells) that still reads as wall face
-const ROOF_NEAR := 4   # solid must exist within this many rows above
+const MAX_GAP := 6     # CELLS — INVARIANT. Widest empty run that still reads as wall face
+const ROOF_NEAR := 4   # CELLS (rows) — INVARIANT. Solid must exist within this many rows above
 
 func _build_interior() -> void:
 	var solid := {}
 	var bounds := Rect2i()
 	var first := true
-	var cell_px := 16.0 * 2.6
+	var cell_px := 16.0   # overwritten from the live layer on the first iteration below
 	for lname in SOLID_LAYERS + BACK_LAYERS:   # wall mass = collision + painted fill
 		var tl := get_node_or_null(lname) as TileMapLayer
 		if not tl:
@@ -147,7 +148,7 @@ func _build_interior() -> void:
 					break
 			if not roofed:
 				continue
-			var hm := (level_spawn.y - (y + 0.5) * cell_px) / 100.0
+			var hm := (level_spawn.y - (y + 0.5) * cell_px) / Coords.PX_PER_M
 			var bi := Biome.index(hm)
 			if bi == 0:
 				continue   # Woods gaps are open play space, not wall face
