@@ -27,3 +27,6 @@ assets/__MACOSX/
 
 # Godot editor temp files
 *.tmp
+
+# Playwright MCP scratch (licence-evidence captures live in docs/licenses/evidence/)
+.playwright-mcp/

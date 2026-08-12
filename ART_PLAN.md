@@ -384,6 +384,47 @@ Demo needs Woods + Ruins gorgeous (game-vision memory). For each biome:
   (tests/probe_counts.gd), restored from git. Lesson: after any tileset
   rebuild, verify layer cell counts before AND after any scene-writing
   tool; keep World.tscn committed before running one-shots.
+- 2026-08-11: **§11 UI grammar added** (below), per RELEASE_PLAN L54 / §13.
+  Authored by T10 in wave 1, critic-reviewed at Gate 2, implemented by T13 in
+  wave 3. Covers canvas + grid, type, the biome-independent 6-role UI ramp
+  (`mockups/palettes/ui.gpl`), focus, stepped motion, HUD budget and the
+  480×270 wireframes (one per row of RELEASE_PLAN §13.1a's surface table). Reason it is here and not in RELEASE_PLAN: it is a
+  palette/pixel-grammar problem, and the HUD is in all 284 goldens (D6) and
+  every B4 frame — a late UI change rebases the whole sweep. RELEASE_PLAN §13
+  carries the acceptance table (U1–U8); this file carries the grammar.
+
+
+<!-- append below this line -->
+- 2026-08-11: RELEASE_PLAN HARDENING-PASS-2. Two changes land here. (a) §11's
+  Deliverables no longer state a wireframe count — it said "nine" while enumerating
+  eleven surfaces, against "twelve" in RELEASE_PLAN T10 step 9 / T13 step 0 / Gate 2.
+  The list and the count now live once, in RELEASE_PLAN §13.1a's surface table
+  (thirteen rows, one filename each); §11 references it by name. (b) **§0's locked
+  crust hexes are on notice.** Measured 2026-08-11: `woods16` infill `2e222f` vs
+  crust `3e3546` scores **1.30** on RELEASE_PLAN B5's contrast law, whose formula is
+  now written out as WCAG `(Y_hi+0.05)/(Y_lo+0.05)` over sRGB relative luminance;
+  B5 asks for 2.2:1, which needs `Y_crust ≥ 0.097` (`625565` = 2.17, one R64 step
+  short). Under RELEASE_PLAN §1's precedence rule B5 wins and §0's crust ramp is
+  repainted by T10 step 1 — but this is day 1 of the 40-day track that gates the
+  wall clock, so RELEASE_PLAN **OQ35** puts the call to the owner *before T10
+  starts*, with one P-spec mock at 2.2:1 through the pixel-art critic first. B7 also
+  moved: pairwise silhouette identity is now scored over the **55 free tiles** only
+  (measured: the 192×144 sheets are 43 fully-opaque + 10 empty + 55 free, so 49.1 %
+  of every sheet is alpha-forced by the 47-blob contract and a whole-sheet <80 %
+  target was not shown to be reachable). Today's free-tile identity is 97.97 %.
+- 2026-08-11: RELEASE_PLAN HARDENING-PASS-3. Two housekeeping changes forced by the
+  completeness critic. (a) **This sentinel now exists.** RELEASE_PLAN §5.1a declares
+  ART_PLAN SHARED-APPEND-ONLY "below the region's sentinel line" with the body above
+  it T10-EXCLUSIVE — and this file carried no sentinel at all, so
+  `tools/ownership_check.ps1` could only pass everything or fail everything. (b) The
+  HARDENING-PASS-2 entry above was **physically appended to the end of §11**, i.e.
+  inside the region §5.1a calls T10-EXCLUSIVE; it has been moved here, below the
+  sentinel, where the rule can actually be evaluated. Nothing in its text changed.
+  Also noted for T10: RELEASE_PLAN's B1/B12 and the Gate 0 critic capture now target
+  **1920×1080 (×4) and 3840×2160 (×8)**, not 2560×1440 — 2560/480 = 5.333, so the old
+  second target rendered ×5 inside a 160×90 px letterbox and the "grid integrity at
+  both resolutions" rubric dimension was being judged on an image nobody had
+  described.
 
 ## 10. Command cheat sheet
 
@@ -399,3 +440,59 @@ C:\git\aseprite\build\bin\aseprite.exe -b IN.png --color-mode indexed `
 # in-game screenshot (Woods spawn)
 G:\GameDev\Godot_v4.7-stable_win64.exe --path G:\GameDev\Tongue res://Main.tscn -- --shot
 ```
+
+## 11. UI grammar (Gate 2 deliverable — authored by T10, implemented by T13)
+
+The UI is the only surface in the game with no colour law: RELEASE_PLAN B4's
+≤48-colour frame rule is captured with the HUD `CanvasLayer` hidden. The thirteen
+surfaces of RELEASE_PLAN §13.1a get built at 480×270, where a capital letter is
+5–8 px tall. This section is the
+grammar, and it lands before a single screen is built.
+
+**Canvas and grid.**
+- Everything on the 480×270 integer grid. 8 px safe margin on all sides.
+- UI lives on its own `CanvasLayer` at scale 1.0; it never inherits camera shake
+  and never sub-pixel translates (L9).
+- All rects, margins and separations are whole numbers. No `corner_radius`,
+  no `shadow_size`, no `expand_margin` fractions.
+
+**Type.**
+- **One** pixel font, one base size (cell 8 px, cap height 5 px), plus a 2× display
+  size used **only** by the title wordmark.
+- `antialiased=false`, `subpixel_positioning=0`, `hinting=none`, `msdf=false`,
+  `oversampling` off. Any of these left on reintroduces exactly the shimmer L6–L9
+  was killed to remove.
+- Fixed-width slots are designed to **28 characters** (22 English + 30 % headroom
+  for the pseudo-locale check, RELEASE_PLAN C20).
+
+**Palette (`mockups/palettes/ui.gpl`).** Six roles, biome-independent, all verbatim
+Resurrect-64, plus one danger colour. Roles, not hexes, in code:
+`ink` (deepest, text on light) · `shade` (panel fill) · `line` (1 px borders,
+disabled text) · `mid` (secondary text) · `paper` (primary text on dark) ·
+`focus` (the single accent) · `danger` (destructive confirmations only).
+The UI never samples a biome palette — the pause menu must read identically at
+40 m and at 1990 m.
+
+**Focus.** Never colour-only: a 1 px `focus` outline **and** a 2 px left caret.
+This serves gamepad navigation (C3), colour-blind players, and 5 px type at once.
+
+**Motion.** UI motion is stepped, never tweened. The 1 s confirm-ring (C12) is a
+16×16 sprite of **12 discrete frames**, one per 1/12 s. A rotating or arc-tweened
+ring is the most likely single place this project breaks its own pixel grid.
+
+**HUD.** Maximum four persistent elements: peak height (top-left), run clock
+(top-right), tongue pip, transient fall readout. The tongue pip is **dual-coded**
+with a tint on the frog sprite so `has_tongue` is readable from any single frame
+of a 30 s fall (A5) even when the pip is 3 px.
+
+**Deliverables.** `theme/tongue.tres` (one Theme) · `mockups/palettes/ui.gpl` ·
+one committed 480×270 wireframe PNG under `mockups/ui/` **per row of RELEASE_PLAN
+§13.1a's surface table**, filenames as listed there · the chosen font, ledgered
+per RELEASE_PLAN §10. *(This document used to say "nine" and enumerate eleven
+surfaces; RELEASE_PLAN §13.1a is now the single source of both the list and the
+count, and RELEASE_PLAN §1's precedence rule applies.)*
+
+**Acceptance.** RELEASE_PLAN U1–U8 (§13.1) / C20 / C21 / A5, plus the pixel-art
+critic on the wireframes at Gate 2 (invocation protocol: RELEASE_PLAN §16.7's
+`docs/RELEASE.md` §critics, written at Gate 0) — one per row of RELEASE_PLAN §13.1a's
+surface table (thirteen today; that table is the only place the count lives).
