@@ -1,0 +1,105 @@
+================================================================================
+UI FONT — NOTHING IS CHOSEN AND NOTHING IS IN THE REPO
+Candidate licence research, 2026-08-11
+================================================================================
+
+STATUS: BLOCKER, not a risk. There is no font in this repository at all.
+Verified 2026-08-11:
+
+    $ find . -iname '*.ttf' -o -iname '*.otf' -o -iname '*.fnt' -o -iname '*.woff*'
+    (no output, excluding .git)
+
+    $ grep -rn "font" project.godot
+    (no output)
+
+So there is no licence problem to solve yet — there is a decision to make. This
+file records the terms of each candidate so the decision (RELEASE_PLAN OQ26,
+due Gate 1) is made on verified licences rather than on folklore.
+
+Requirements the font must meet (RELEASE_PLAN §10.4, ART_PLAN §11):
+  * cap height 5-8 px at base size, no anti-aliasing
+  * full Latin-1 plus the pseudo-locale's accented set (C21)
+  * a licence permitting redistribution inside a paid commercial binary
+
+--------------------------------------------------------------------------------
+CANDIDATE 1 — Pixel Operator — CC0-1.0 — VERIFIED, and the lowest friction
+--------------------------------------------------------------------------------
+Author  : Jayvee Enaguas (HarvettFox96)
+Home    : https://harvettfox96.neocities.org/
+Source  : https://notabug.org/HarvettFox96/ttf-pixeloperator
+Page    : https://www.dafont.com/pixel-operator.font
+Verified: 2026-08-11, author's own note on the distribution page
+
+  Verbatim author statement:
+    "This typeface is made by Jayvee Enaguas (HarvettFox96), licensed under a
+     Creative Commons Zero (CC0) 1.0."
+
+  Commercial redistribution inside a paid game: YES, unconditionally.
+  Attribution required: NO.
+  Modification / subsetting / renaming: unrestricted — no reserved font name.
+  Full licence text: see CC0-1.0.txt in this directory.
+  Family: 15 styles, includes an 8px variant (Pixel Operator 8).
+
+  => Fewest obligations of any candidate. If the project expects to subset or
+     hand-tune glyphs, this is the one that stays out of the way.
+
+--------------------------------------------------------------------------------
+CANDIDATE 2 — Departure Mono — OFL-1.1 — VERIFIED, with real obligations
+--------------------------------------------------------------------------------
+Author  : Helena Zhang
+Home    : https://departuremono.com/
+Verified: 2026-08-11, licence file fetched from the author's repo
+
+  Commercial redistribution inside a paid game: YES.
+  Attribution required: YES — the copyright notice and full OFL text must ship
+    with the binary (credits screen or bundled CREDITS.txt).
+  Reserved font name: YES — a modified/subset build must not be called
+    "Departure Mono".
+  Full licence text and the MIT-vs-OFL trap: see OFL-1.1.txt in this directory.
+
+  => Fine, but it is monospaced and it imposes two obligations the others do not.
+
+--------------------------------------------------------------------------------
+CANDIDATE 3 — m5x7 / m3x6 — Daniel Linssen — AMBIGUOUS, NOT RECOMMENDED AS-IS
+--------------------------------------------------------------------------------
+Author  : Daniel Linssen
+Page    : https://managore.itch.io/m5x7
+Verified: 2026-08-11
+
+  The entire stated licence, verbatim, is seven words:
+
+    "free to use but attribution appreciated"
+
+  That is all the page says. It is a name-your-own-price download.
+
+  ASSESSMENT — do not treat this as settled. "Free to use" is very likely
+  intended to include commercial use, and this font is widely used in shipped
+  commercial games. But the sentence does not say "commercial", does not say
+  "redistribute", and does not say "embed". Compare the froglet grant, which
+  spells out all three. A search result asserting this font is "CC0 v1.0" could
+  not be corroborated from the author's own page and should not be relied on.
+
+  => If m5x7 is wanted, EMAIL THE AUTHOR and get written confirmation of
+     commercial redistribution, then archive the reply here. Do not ship on the
+     strength of seven words. Given that Pixel Operator is CC0 and needs no such
+     correspondence, the simpler move is to pick Pixel Operator.
+
+--------------------------------------------------------------------------------
+CANDIDATE 4 — hand-drawn BitmapFont in Aseprite — OWN-WORK — zero licence risk
+--------------------------------------------------------------------------------
+  ~3 hours of work. No third party, no obligations, no reserved names, and it
+  matches the Resurrect-64 grammar by construction. The only cost is the 3 hours
+  and the accented-glyph coverage needed for C21's pseudo-locale, which is the
+  fiddly part of drawing a font by hand.
+
+--------------------------------------------------------------------------------
+RECOMMENDATION FROM THE LICENCE SIDE ONLY
+--------------------------------------------------------------------------------
+Pixel Operator (CC0) if buying time matters; hand-drawn (OWN-WORK) if the art
+direction wants exact control. Both carry zero ongoing obligation. Departure
+Mono is acceptable but adds a mandatory notice and a reserved name. m5x7 should
+not be adopted without written confirmation from its author.
+
+This file is research, not a ledger row. Whichever font is chosen must be
+committed with its own row in docs/CREDITS.md and its licence archived here,
+like any other asset.

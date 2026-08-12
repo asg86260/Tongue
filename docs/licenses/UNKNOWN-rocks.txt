@@ -1,0 +1,52 @@
+================================================================================
+assets/rocks/*.png — PROVENANCE UNKNOWN, NO LICENCE, DO NOT SHIP
+================================================================================
+
+Covers    : assets/rocks/rock1.png .. rock8.png   (8 tracked PNGs, ~4 KB total)
+            plus their 8 .import siblings
+Author    : UNKNOWN
+Origin    : UNKNOWN
+Licence   : NONE FOUND
+Status    : DELETE — must not appear in a shipped build
+Assessed  : 2026-08-11
+
+--------------------------------------------------------------------------------
+WHAT IS KNOWN
+--------------------------------------------------------------------------------
+* Added in commit 686a872, "seamless-rock terrain renderer". The commit records
+  no source, no author and no URL.
+* Each file is 32x32, fully opaque, and uses only 3-4 distinct colours — a
+  profile consistent with output from a procedural generator rather than with
+  hand-drawn or purchased pack art.
+* An exhaustive 32x32 containment scan against all 1,613 PNGs of the local
+  Ansimuz Legacy Collection found NO match, so they did not come from the one
+  third-party pack known to be on this machine.
+* Their only consumer is BiomePainter.gd, which is deleted in wave 0 (T0).
+
+SHA-256 of the sorted 8-file manifest:
+  a69bb1306c63c9869c74d8621ef3bda9148ce9d10c112cd7b553200fd1da7eb6
+
+--------------------------------------------------------------------------------
+WHAT IS NOT KNOWN — and why that settles it
+--------------------------------------------------------------------------------
+Nobody can say who made these files or under what terms. The generator theory is
+plausible but unproven: no such generator was ever committed, so there is no
+evidence the project authored them either. "Probably ours" is not a licence.
+
+The rule the project has adopted (RELEASE_PLAN L46) is that nothing ships that
+is not a ledger row with a real origin. These files cannot be given one.
+
+--------------------------------------------------------------------------------
+COST OF REPLACEMENT
+--------------------------------------------------------------------------------
+ZERO. This is the cheapest finding in the entire audit.
+
+Nothing renders them once BiomePainter.gd is gone, so there is nothing to
+replace — the fix is `git rm` on 16 files, not art work. Do not spend time
+researching the origin of eight 4 KB images that no longer appear on screen.
+Deleting them is strictly cheaper than continuing to carry an unattributable
+asset in a commercial repository.
+
+ACTION: T0 step 9 deletes assets/rocks/** (PNGs and .import files) together with
+BiomePainter.gd. This ledger row and this file are then deleted with it.
+UNTIL THAT LANDS, THE FILES ARE STILL TRACKED IN GIT AND THE RISK IS LIVE.

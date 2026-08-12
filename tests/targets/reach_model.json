@@ -1,0 +1,106 @@
+{
+	"schema_version": 1,
+	"_readme": [
+		"Constants for the tier-1 reachability graph in tests/run_tests.gd.",
+		"EVERY VALUE IN THIS FILE IS AN UNVERIFIED HAND-GUESSED PLACEHOLDER.",
+		"A reachability model built on guessed constants proves nothing: a PASS only",
+		"says 'connected under an unverified model', it does NOT say the tower is",
+		"climbable. Only a FAIL is evidence, and only because the placeholders are",
+		"optimistic relative to the measured physics.",
+		"T0 (2026-08-11) multiplied every value by 5/13 with the rest of the",
+		"coordinate system. CONVERTING A GUESS DOES NOT MEASURE IT: provenance.status",
+		"stays 'unverified_placeholder' and the graph is exactly as true as it was.",
+		"RELEASE_PLAN.md L32 / 7.1 record two of these as already known-wrong:",
+		"jump_dx_px (103.846154 post px) is ~40.6% high -- the measured flat-to-flat",
+		"gap is 4.639423 cells = 74.23 post px -- and jump_rise_px (49.230769 post px)",
+		"came from an analytic 142 pre-px apex where the engine measures 129.442253",
+		"pre px = 49.785482 post px. The rest have never been measured at all.",
+		"T0 replaces these with engine measurements written to",
+		"tests/targets/physics_constants.json (RELEASE_PLAN 7.0.3); at that point",
+		"provenance.status becomes 'measured', provenance.source names the M-metric",
+		"per key, and run_tests.gd stops printing the UNVERIFIED banner.",
+		"Do not 'fix' a failing reachability run by editing a number in here."
+	],
+	"provenance": {
+		"status": "unverified_placeholder",
+		"authored": "hand-guessed in tests/run_tests.gd before 2026-07-02, lifted verbatim into this file 2026-08-11, rescaled x 5/13 by T0 the same day (a unit change, not a measurement)",
+		"measured_at": null,
+		"git_sha": null,
+		"engine_version": null,
+		"superseded_by": "tests/targets/physics_constants.json",
+		"blocks": "any claim that the tower is climbable"
+	},
+	"units": "post-rescale world pixels, positive y is down as in Godot; 40 px = 1 m, 16 px = 1 cell",
+	"constants": {
+		"jump_rise_px": {
+			"value": 49.230769,
+			"status": "unverified_placeholder",
+			"was": "run_tests.gd JUMP_RISE; 128.0 pre-rescale px",
+			"note": "max jumpable rise. Comment claimed 'apex ~142px' (analytic); engine measures 129.442253 pre px = 49.785482 post px.",
+			"measure_with": "physics_constants.apex_px / jmax_cells[0]"
+		},
+		"jump_dx_px": {
+			"value": 103.846154,
+			"status": "unverified_placeholder",
+			"was": "run_tests.gd JUMP_DX; 270.0 pre-rescale px",
+			"note": "max horizontal reach of a directed hop. KNOWN WRONG: ~40.6% high, the measured rise-0 gap is 4.639423 cells = 74.23 post px (L32).",
+			"measure_with": "physics_constants.jmax_cells[rise] * cell_px"
+		},
+		"drop_dx_px": {
+			"value": 126.923077,
+			"status": "unverified_placeholder",
+			"was": "run_tests.gd DROP_DX; 330.0 pre-rescale px",
+			"note": "how far a fall can be steered sideways. Never measured; also ignores fall height, which really sets it.",
+			"measure_with": "physics_constants.a_lat_m_s2 / v_lat_m_s / t_ramp_s integrated over the drop"
+		},
+		"tongue_max_len_px": {
+			"value": 153.846154,
+			"status": "authored",
+			"was": "run_tests.gd TONGUE; 400.0 pre-rescale px",
+			"note": "mirrors Player.gd MAX_LEN. The one value here that is not a guess -- but it is a DUPLICATE of a shipping constant and drifts silently if Player.gd changes.",
+			"measure_with": "physics_constants.max_len_m * px_per_m"
+		},
+		"swing_up_px": {
+			"value": 61.538462,
+			"status": "unverified_placeholder",
+			"was": "run_tests.gd SWING_UP; 160.0 pre-rescale px",
+			"note": "how far above a knob a swing release can land you.",
+			"measure_with": "physics_constants.swing_apex_px"
+		},
+		"swing_dx_px": {
+			"value": 130.769231,
+			"status": "unverified_placeholder",
+			"was": "run_tests.gd SWING_DX; 340.0 pre-rescale px",
+			"note": "lateral landing envelope from a knob.",
+			"measure_with": "physics_constants.pendulum_period_s + v_pump_term_px_s"
+		},
+		"pull_dx_px": {
+			"value": 96.153846,
+			"status": "unverified_placeholder",
+			"was": "run_tests.gd, inline literal 250.0 pre-rescale px in _pull_reach",
+			"note": "lateral offset still allowed for a straight-up tongue pull. Was hidden inside a function, not even in the constants block.",
+			"measure_with": "physics_constants.r_attach_mm / aim_assist_deg"
+		},
+		"pull_rise_margin_px": {
+			"value": 23.076923,
+			"status": "unverified_placeholder",
+			"was": "run_tests.gd, inline literal 60.0 pre-rescale px in _pull_reach",
+			"note": "slack subtracted from tongue length before a pull counts (rope sag + body radius).",
+			"measure_with": "physics_constants.l_sag_px + body_radius_px"
+		},
+		"swing_grab_slack_px": {
+			"value": 46.153846,
+			"status": "unverified_placeholder",
+			"was": "run_tests.gd, inline literal 120.0 pre-rescale px in _swing_reach",
+			"note": "extra grab range credited to a mid-air knob grab after a hop.",
+			"measure_with": "physics_constants.apex_px at the grab tick"
+		},
+		"goal_capture_px": {
+			"value": 100.0,
+			"status": "unverified_placeholder",
+			"was": "run_tests.gd, inline literal 260.0 pre-rescale px at the goal test",
+			"note": "how close a reached platform run must be for the goal to count as taken. 260 x 5/13 = 100.0 exactly.",
+			"measure_with": "the goal fly's real catch radius in Game.gd"
+		}
+	}
+}

@@ -1,0 +1,94 @@
+================================================================================
+RESURRECT 64 — colour palette
+ARCHIVED TERMS (such as they are)
+================================================================================
+
+Covers    : mockups/palettes/{woods,cliffs,peak,ruins}.gpl  (4 tracked files)
+            and, transitively, the colour choices in every tile and background
+            PNG the project authors itself (ART_PLAN B3/B4).
+Author    : Kerrie Lake
+Origin    : https://lospec.com/palette-list/resurrect-64
+Licence id: NO-FORMAL-LICENCE  (see below — this is deliberately not "CC0")
+Retrieved : 2026-08-11
+
+--------------------------------------------------------------------------------
+1. WHAT THIS PROJECT ACTUALLY SHIPS
+--------------------------------------------------------------------------------
+This project does NOT redistribute any file authored by Kerrie Lake.
+
+The four tracked .gpl files are GIMP palette files written by this project. Each
+declares itself a 16-colour subset, e.g. mockups/palettes/woods.gpl begins:
+
+    GIMP Palette
+    Name: Tongue Woods 16
+    Columns: 8
+    # Woods biome palette - strict subset of Resurrect 64
+
+     46  34  47	blackplum
+     62  53  70	plum
+     98  85 101	mauve
+
+What is reused is the RGB VALUES and the colour names. That distinction matters
+for the analysis below.
+
+--------------------------------------------------------------------------------
+2. THE TERMS — verified 2026-08-11
+--------------------------------------------------------------------------------
+The Lospec palette page for Resurrect 64 states NO licence. Checked directly:
+
+  * https://lospec.com/palette-list/resurrect-64 — no licence, no terms, no
+    usage statement anywhere on the palette page.
+  * https://lospec.com/palette-list — no site-wide licensing or usage terms for
+    palettes either.
+
+The only permission that exists is the author's reply in the page comments, to a
+direct question about using the palette in a commercial game:
+
+    "Absolutely!"
+
+That is the entire grant. It is a one-word answer in a comment thread. It is
+recorded here because it is all there is, not because it is adequate.
+
+--------------------------------------------------------------------------------
+3. WHY THIS IS NEVERTHELESS ASSESSED AS SAFE TO SHIP
+--------------------------------------------------------------------------------
+The load-bearing argument is NOT the comment. It is that a palette is a list of
+colour values, and:
+
+  * Individual colours are not copyrightable. This is not seriously disputed in
+    any jurisdiction.
+  * A bare list of unordered facts (here, 64 RGB triples) attracts no copyright
+    in the US for want of originality in selection/arrangement sufficient to
+    pass Feist. A curated palette sits closer to a recipe or a font metric table
+    than to a drawing.
+  * Even on the most author-friendly reading, the project ships DERIVED artwork
+    that uses these colours, not the palette file as a product.
+
+  CAVEAT, stated plainly: I am not a lawyer and this is not legal advice. The
+  reasoning above is the ordinary industry understanding of palette reuse, and
+  the risk is assessed as very low, but it is an assessment and not a licence.
+
+  The residual exposure if that reasoning were wrong is also small: the remedy
+  would be a colour-shift of the four .gpl files and a re-export of the tile
+  PNGs, which is hours of scripted work, not a redraw. Contrast the froglet,
+  where the downside is a 1-2 week character redraw. This is why the froglet is
+  flagged RED in the ledger and the palette is only AMBER.
+
+--------------------------------------------------------------------------------
+4. ATTRIBUTION STRING (courtesy — nothing requires it)
+--------------------------------------------------------------------------------
+    Colour palette: Resurrect 64 by Kerrie Lake
+    lospec.com/palette-list/resurrect-64
+
+--------------------------------------------------------------------------------
+5. OUTSTANDING EVIDENCE TASK
+--------------------------------------------------------------------------------
+RELEASE_PLAN §10.1 asks for "a dated screenshot of that grant". This audit could
+not capture one: the "Absolutely!" reply lives in a comment thread that the
+text-extraction fetch summarised rather than reproduced with its surrounding
+context, and no browser was available. Still to do (~5 minutes):
+  1. Screenshot the comment in place, showing the question, the reply, and the
+     author badge, saved here as resurrect64-grant-<date>.png.
+  2. Submit both the palette page and the comment permalink to
+     https://web.archive.org/save/.
+Until then, treat item 2 above as REPORTED-BUT-NOT-INDEPENDENTLY-CAPTURED.

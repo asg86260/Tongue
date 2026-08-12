@@ -1,0 +1,136 @@
+================================================================================
+FROGLET (16x16 pixel-art frog) — Lukas Lundin / "Phewcumber"
+ARCHIVED LICENCE GRANT
+================================================================================
+
+Covers   : assets/FROGLET_16x16_Sprite/**  (76 tracked content files)
+Author   : Lukas Lundin (itch.io account "phewcumber"; Twitter/X @phewcumber)
+Origin   : https://phewcumber.itch.io/froglet
+Old URL  : https://lukaslundin.itch.io/froglet
+           -> verified 2026-08-11: returns "HTTP/1.1 302 Found",
+              Location: https://phewcumber.itch.io/froglet
+Licence id : PROPRIETARY-PERMISSIVE   (bespoke vendor grant; not an SPDX licence)
+Price    : Free download on itch.io
+Retrieved: 2026-08-11 by direct HTTPS fetch of the live page
+
+--------------------------------------------------------------------------------
+WHY THIS FILE EXISTS
+--------------------------------------------------------------------------------
+This grant exists ONLY as prose in the description of a third-party web page.
+The downloaded asset pack contains NO licence file, NO readme and NO copyright
+notice — verified 2026-08-11:
+
+    $ find assets/FROGLET_16x16_Sprite -type f ! -name '*.png' ! -name '*.gif' \
+        ! -name '*.import'
+    (no output)
+
+The vendor's account has already been renamed once (lukaslundin -> phewcumber).
+If that page is edited or deleted, this file is the project's only evidence of
+its right to ship its protagonist. Do not delete it.
+
+--------------------------------------------------------------------------------
+VERBATIM GRANT — the full page description, transcribed exactly as published
+--------------------------------------------------------------------------------
+Retrieved 2026-08-11 from https://phewcumber.itch.io/froglet
+(HTML <div class="formatted_description user_formatted">, tags stripped, text
+otherwise unaltered — including the double space in "Do not  resell")
+
+    Looking for a pixel art frog for your side-scroller or platformer or maybe
+    even to use in your Twitch stream?
+
+    Then you have come to the right place!
+
+    Froglet includes a 16x16 frog in 4 different colors with 9 animations:
+    Idle, Jump, Walk, Run, Attack, Death, Duck, Roll and of course Croak.
+    (If there's an interested more will be added)
+
+    PNG sprite sheets and GIFs provided for each animation, as well as a sprite
+    sheet with all of them together.
+
+    Feel free to use for commercial and non-commercial projects, and modify the
+    character however you want. No credit needed but if you want to credit me,
+    you can use my name 'Lukas Lundin' or my twitter @phewcumber.
+
+    Do not  resell the assets individually. Thanks!
+
+    If you have any suggestion for more animation or other additions to this
+    pack please let me know in the comments and I might add it in the future!
+
+--------------------------------------------------------------------------------
+OPERATIVE SENTENCES (the two that carry the whole grant)
+--------------------------------------------------------------------------------
+  1. "Feel free to use for commercial and non-commercial projects, and modify
+      the character however you want."
+  2. "Do not  resell the assets individually."
+
+--------------------------------------------------------------------------------
+READING — what this does and does not permit
+--------------------------------------------------------------------------------
+PERMITTED, on the plain words of the grant:
+  * Use in a commercial project. "commercial ... projects" is explicit, and a
+    paid Steam release is the ordinary meaning of a commercial project.
+  * Modification ("modify the character however you want") — covers recolouring
+    the sheets, re-timing the animations, and adding frames.
+  * Distribution of the sprites as an incorporated part of the compiled game.
+  * Shipping with no credit line ("No credit needed"). The project credits the
+    author anyway, as the page invites.
+
+PROHIBITED:
+  * Reselling the assets individually — i.e. redistributing the sprite sheets
+    AS an asset pack, or as loose art files a buyer could lift out and reuse.
+    Shipping them baked into a game binary is not "reselling the assets
+    individually"; selling a .zip of the PNGs would be.
+
+  ACTION FOR THE BUILD (§16): keep the sprites inside the exported .pck. Do not
+  ship assets/ as a loose directory beside the executable, and do not include
+  the raw PNG/GIF sheets in any press kit, art-book or "extras" folder — any of
+  those edges toward distributing the assets as assets rather than as a game.
+
+NOT ADDRESSED BY THE GRANT (unquantified residual risk, stated honestly):
+  * No warranty of title. The author asserts no ownership in writing anywhere;
+    the project is relying on an unsigned paragraph by a pseudonymous author.
+  * No indemnity, and no stated irrevocability. The grant is silent on whether
+    it may be withdrawn. A licence already relied upon is not normally revocable
+    retroactively, but nothing here says so.
+  This is the ordinary risk profile of a free itch.io asset pack. It is not a
+  reason to stop, but it IS the reason the plan (OQ27, §10.5) keeps "redraw the
+  protagonist" on the table as a ~1-2 week contingency.
+
+--------------------------------------------------------------------------------
+ATTRIBUTION STRING (courtesy — not required by the grant)
+--------------------------------------------------------------------------------
+    Froglet sprites by Lukas Lundin (@phewcumber) — phewcumber.itch.io/froglet
+    Used with permission for commercial use; not resold as assets.
+
+--------------------------------------------------------------------------------
+EVIDENCE RECORD
+--------------------------------------------------------------------------------
+[1] HTML SOURCE — captured by the licence audit, 2026-08-11. Transcribed verbatim
+    above. Stronger than a screenshot for text, but does not show the page as
+    rendered.
+
+[2] RENDERED FULL-PAGE SCREENSHOT — CAPTURED 2026-08-11.
+      file   : docs/licenses/evidence/froglet-itch-page-2026-08-11.png
+      sha256 : 404b88c21e03b25760b9b7655574ea73849732da1692ca91802aa092f97b8f48
+      size   : 392,656 bytes (1234 x 3084, full scrollable page, device scale)
+      method : headless Chromium via Playwright, navigated to
+               https://phewcumber.itch.io/froglet
+      shows  : page title "Froglet by Phewcumber"; the grant paragraph legible in
+               the page body — "Feel free to use for commercial and non-commercial
+               projects, and modify the character however you want. No credit
+               needed but if you want to credit me, you can use my name 'Lukas
+               Lundin' or my twitter @phewcumber." followed by "Do not resell the
+               assets individually. Thanks!"; the download entry
+               FROGLET_16x16_Sprite.zip (65 kB) matching the pack in assets/;
+               the full comment thread; the itch.io footer.
+    This closes the rendered-evidence half of flag R1.
+
+--------------------------------------------------------------------------------
+OUTSTANDING EVIDENCE TASK (needs the owner's go-ahead — it is an outward-facing act)
+--------------------------------------------------------------------------------
+  Submit https://phewcumber.itch.io/froglet to https://web.archive.org/save/ so a
+  neutral, third-party timestamped copy exists that is not controlled by this
+  project. Both records above are held by us and prove only that WE saw the page;
+  an independent archive is what makes the date defensible to someone else.
+  ~1 minute. Not done automatically because it publishes a request to a third
+  party. Record the resulting web.archive.org URL here when done.

@@ -4,22 +4,76 @@ extends SceneTree
 #   Godot --headless --path . --script res://tests/run_tests.gd
 #
 # Tier 1 — static world invariants (instant, on the saved World.tscn):
-#   tileset terrain-pattern completeness, surface-data audit, marker sanity,
-#   and ROUTE REACHABILITY: ground → goal must be connected via jump-reach or
-#   tongue-reach edges (catches "moved a platform, now the tower is unclimbable")
+#   tileset terrain-pattern completeness (per tileset, per terrain-set MODE),
+#   grid alignment, surface-data audit, marker sanity, and ROUTE REACHABILITY:
+#   ground -> goal must be connected via jump-reach, tongue-pull or swing edges
+#   (catches "moved a platform, now the tower is unclimbable")
 # Tier 2 — physics simulation (boots the real Main.tscn + Player.gd):
 #   boot, jump apex, ice traction, crumble collapse + respawn, warp landings.
+#
+# ---------------------------------------------------------------------------
+# A MODEL WITH GUESSED CONSTANTS PROVES NOTHING.
+#
+# The reachability graph is exactly as true as the numbers in
+# res://tests/targets/reach_model.json, and those numbers are TODAY hand-guessed
+# placeholders, not measurements. They were divided by 2.6 at T0 along with the
+# rest of the coordinate system, which converts a guess without measuring it —
+# provenance is still `unverified_placeholder`. RELEASE_PLAN.md L32 / §7.1 record
+# two of them as already known-wrong: `jump_dx_px` (103.85 post px) is ~40.6%
+# high — the measured flat-to-flat gap is 4.639423 cells = 74.23 post px — and
+# `jump_rise_px` (49.23 post px) came from an analytic 142 pre-px apex where the
+# engine measures 129.442253 pre px = 49.785482 post px. The rest have never
+# been measured at all.
+#
+# So: a PASS here means "the graph is connected under an unverified, optimistic
+# model" — it is NOT evidence that the tower is climbable. A FAIL means "not even
+# the optimistic guess connects", which IS evidence. Every reachability result is
+# printed with that caveat until T0 measures the constants into
+# tests/targets/physics_constants.json and this file's provenance reads
+# "measured". Never repair a failing run by editing a number in the JSON.
+# ---------------------------------------------------------------------------
+#
+# No tileset is assumed here: every layer resolves its sources against its OWN
+# `tile_set`, and every cell size comes from that layer's grid. A single shared
+# `TileSet` handle is what dropped 1,329 of 1,891 collidable cells and produced
+# the false "goal unreachable (reached 6/127 runs)" (RELEASE_PLAN §7.1).
 
-const TW := 16.0 * 2.6
-const JUMP_RISE := 128.0     # max jumpable rise (3 cell rows; apex ~142px)
-const JUMP_DX := 270.0       # max horizontal reach of a directed hop
-const DROP_DX := 330.0       # how far you can steer while falling
-const TONGUE := 400.0        # MAX_LEN
-const SWING_UP := 160.0      # how far above a knob a swing can land you
-const SWING_DX := 340.0      # lateral landing envelope from a knob
+const Biome := preload("res://Biome.gd")
+const Coords := preload("res://src/contracts/Coords.gd")
+const REACH_MODEL := "res://tests/targets/reach_model.json"
+const REACH_KEYS := ["jump_rise_px", "jump_dx_px", "drop_dx_px", "tongue_max_len_px",
+	"swing_up_px", "swing_dx_px", "pull_dx_px", "pull_rise_margin_px",
+	"swing_grab_slack_px", "goal_capture_px"]
 
-var fails: Array[String] = []
+# terrain peering bits per terrain-set mode. Querying a corner bit on a
+# MATCH_SIDES set is an engine error, so the bit list follows the mode.
+const SIDE_BITS := [TileSet.CELL_NEIGHBOR_RIGHT_SIDE, TileSet.CELL_NEIGHBOR_BOTTOM_SIDE,
+	TileSet.CELL_NEIGHBOR_LEFT_SIDE, TileSet.CELL_NEIGHBOR_TOP_SIDE]
+const CORNER_BITS := [TileSet.CELL_NEIGHBOR_BOTTOM_RIGHT_CORNER, TileSet.CELL_NEIGHBOR_BOTTOM_LEFT_CORNER,
+	TileSet.CELL_NEIGHBOR_TOP_LEFT_CORNER, TileSet.CELL_NEIGHBOR_TOP_RIGHT_CORNER]
+const BLOB_BITS := [TileSet.CELL_NEIGHBOR_RIGHT_SIDE, TileSet.CELL_NEIGHBOR_BOTTOM_RIGHT_CORNER,
+	TileSet.CELL_NEIGHBOR_BOTTOM_SIDE, TileSet.CELL_NEIGHBOR_BOTTOM_LEFT_CORNER,
+	TileSet.CELL_NEIGHBOR_LEFT_SIDE, TileSet.CELL_NEIGHBOR_TOP_LEFT_CORNER,
+	TileSet.CELL_NEIGHBOR_TOP_SIDE, TileSet.CELL_NEIGHBOR_TOP_RIGHT_CORNER]
+
+# ---- reachability model: LOADED, never literal (see the banner above) ----
+var model_status := "missing"
+var model_ok := false
+var jump_rise := 0.0
+var jump_dx := 0.0
+var drop_dx := 0.0
+var tongue := 0.0
+var swing_up := 0.0
+var swing_dx := 0.0
+var pull_dx := 0.0
+var pull_margin := 0.0
+var swing_slack := 0.0
+var goal_capture := 0.0
+
+var spawn_y := 0.0          # from World.tscn's Spawn marker, never a literal
+var fails: Array[Dictionary] = []
 var checks := 0
+var tier := "tier 1"
 
 func _initialize() -> void:
 	var runner := Node.new()
@@ -28,52 +82,229 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
+	print("Tongue verifier — tier 1 static world, tier 2 physics sim")
+	_load_model()
 	_static_tests()
+	tier = "tier 2"
 	await _sim_tests()
-	print("\n%d checks, %d failures" % [checks, fails.size()])
-	for f in fails:
-		printerr("FAIL: ", f)
+	_summary()
 	quit(0 if fails.is_empty() else 1)
+
+func _section(what: String) -> void:
+	print("\n-- %s" % what)
 
 func _ok(cond: bool, what: String) -> void:
 	checks += 1
-	if not cond:
-		fails.append(what)
+	if cond:
+		print("   ok    %s" % what)
+	else:
+		fails.append({"tier": tier, "what": what})
+		print("   FAIL  %s" % what)
+
+func _summary() -> void:
+	var t1 := 0
+	var t2 := 0
+	for f in fails:
+		if f["tier"] == "tier 1":
+			t1 += 1
+		else:
+			t2 += 1
+	print("\n" + "=".repeat(74))
+	print("  %d checks, %d %s   (tier 1 static %d, tier 2 sim %d)"
+		% [checks, fails.size(), "failure" if fails.size() == 1 else "failures", t1, t2])
+	if fails.is_empty():
+		print("  PASS — with the standing caveat: reach model provenance is '%s'." % model_status)
+		print("         A connected graph under guessed constants is not proof of a climbable tower.")
+	else:
+		print("  FAIL")
+		for f in fails:
+			print("    [%s] %s" % [f["tier"], f["what"]])
+	print("=".repeat(74))
+	for f in fails:
+		printerr("FAIL: [%s] %s" % [f["tier"], f["what"]])
+
+# ---------------------------------------------------------------- reach model
+func _load_model() -> void:
+	_section("reachability model — %s" % REACH_MODEL)
+	var txt := FileAccess.get_file_as_string(REACH_MODEL)
+	if txt.is_empty():
+		_ok(false, "reach model is readable (%s)" % REACH_MODEL)
+		return
+	var doc: Variant = JSON.parse_string(txt)
+	if typeof(doc) != TYPE_DICTIONARY or not (doc as Dictionary).has("constants"):
+		_ok(false, "reach model parses as JSON with a `constants` object")
+		return
+	var consts: Dictionary = (doc as Dictionary)["constants"]
+	var vals := {}
+	var missing: Array[String] = []
+	var nonpos: Array[String] = []
+	for k in REACH_KEYS:
+		if not consts.has(k) or typeof(consts[k]) != TYPE_DICTIONARY or not (consts[k] as Dictionary).has("value"):
+			missing.append(k)
+			continue
+		var v := float((consts[k] as Dictionary)["value"])
+		if v <= 0.0:
+			nonpos.append(k)
+		vals[k] = v
+	_ok(missing.is_empty(), "reach model defines all %d constants (missing: %s)"
+		% [REACH_KEYS.size(), "none" if missing.is_empty() else ", ".join(missing)])
+	_ok(nonpos.is_empty(), "every reach constant is positive (bad: %s)"
+		% ["none" if nonpos.is_empty() else ", ".join(nonpos)])
+	model_ok = missing.is_empty() and nonpos.is_empty()
+	if not model_ok:
+		return
+	jump_rise = vals["jump_rise_px"]
+	jump_dx = vals["jump_dx_px"]
+	drop_dx = vals["drop_dx_px"]
+	tongue = vals["tongue_max_len_px"]
+	swing_up = vals["swing_up_px"]
+	swing_dx = vals["swing_dx_px"]
+	pull_dx = vals["pull_dx_px"]
+	pull_margin = vals["pull_rise_margin_px"]
+	swing_slack = vals["swing_grab_slack_px"]
+	goal_capture = vals["goal_capture_px"]
+	var prov: Dictionary = (doc as Dictionary).get("provenance", {})
+	model_status = str(prov.get("status", "unknown"))
+	print("   loaded: jump_rise %.0f  jump_dx %.0f  drop_dx %.0f  tongue %.0f  swing_up %.0f  swing_dx %.0f"
+		% [jump_rise, jump_dx, drop_dx, tongue, swing_up, swing_dx])
+	print("   provenance: %s" % model_status)
+	if model_status != "measured":
+		print("   *** UNVERIFIED MODEL — a reachability PASS below proves nothing. Only a FAIL is evidence.")
+		print("   *** RELEASE_PLAN L32: jump_dx 103.85 post px is ~40.6% high (measured gap 74.23);")
+		print("   ***   jump_rise 49.23 assumes a 142 pre-px apex where the engine measures 129.44 pre = 49.79 post.")
+		print("   *** Known model gaps beyond the constants: no line-of-sight test (an edge may pass through")
+		print("   ***   solid rock), and *Back layers are excluded though 2,208 of their cells are standable (D9).")
 
 # ---------------------------------------------------------------- tier 1
 func _static_tests() -> void:
-	# tileset: every terrain must cover all 16 side patterns (empty-cell bug guard)
-	var ts: TileSet = load("res://assets/tiles/world_tileset.tres")
-	for terrain in 6:
-		var seen := {}
-		for si in ts.get_source_count():
-			var src := ts.get_source(ts.get_source_id(si)) as TileSetAtlasSource
-			if src == null:
-				continue
-			for ti in src.get_tiles_count():
-				var coord := src.get_tile_id(ti)
-				for ai in src.get_alternative_tiles_count(coord):
-					var td := src.get_tile_data(coord, src.get_alternative_tile_id(coord, ai))
-					if td.terrain_set != 0 or td.terrain != terrain:
-						continue
-					var pattern := 0
-					const BITS := [TileSet.CELL_NEIGHBOR_TOP_SIDE, TileSet.CELL_NEIGHBOR_BOTTOM_SIDE, TileSet.CELL_NEIGHBOR_LEFT_SIDE, TileSet.CELL_NEIGHBOR_RIGHT_SIDE]
-					for i in BITS.size():
-						if td.get_terrain_peering_bit(BITS[i]) == terrain:
-							pattern |= 1 << i
-					seen[pattern] = true
-		_ok(seen.size() == 16, "terrain %d covers %d/16 side patterns" % [terrain, seen.size()])
-
 	var world: Node2D = (load("res://World.tscn") as PackedScene).instantiate()
-	var layers: Array = []
+	var layers: Array[TileMapLayer] = []      # play layers (collision)
+	var all_layers: Array[TileMapLayer] = []  # incl. *Back (wall mass / decor)
 	for c in world.get_children():
-		if c is TileMapLayer and not String(c.name).ends_with("Back"):
-			layers.append(c)
-	_ok(layers.size() == 7, "expected 7 play layers, found %d" % layers.size())
+		if c is TileMapLayer:
+			all_layers.append(c as TileMapLayer)
+			if not String(c.name).ends_with("Back"):
+				layers.append(c as TileMapLayer)
 
-	# surface audit: Ice band floors are icy; crumble exists in Castle; none in Woods
+	_section("layers")
+	_ok(layers.size() == Biome.BANDS.size(), "one play layer per Biome band (%d layers, %d bands)"
+		% [layers.size(), Biome.BANDS.size()])
+	for tl in all_layers:
+		_ok(tl.tile_set != null, "layer %s has a tile_set" % tl.name)
+
+	_tileset_tests(all_layers)
+	var grid_ok := _grid_tests(layers)
+	_surface_tests(layers)
+
+	# markers — every threshold below is read from World.tscn or Biome.BANDS
+	_section("markers")
+	var m := world.get_node("Markers")
+	spawn_y = (m.get_node("Spawn") as Marker2D).position.y
+	var goal: Vector2 = (m.get_node("Goal") as Marker2D).position
+	var goal_m := (spawn_y - goal.y) / Coords.PX_PER_M
+	var top_band: float = Biome.BANDS[Biome.BANDS.size() - 1]["h"]
+	_ok(goal_m >= top_band, "goal is inside the final band (%.1f m, %s starts at %.1f m)"
+		% [goal_m, Biome.BANDS[Biome.BANDS.size() - 1]["name"], top_band])
+	var warps: Array = m.get_node("Warps").get_children()
+	_ok(warps.size() == Biome.BANDS.size(), "one checkpoint warp per band (%d warps, %d bands)"
+		% [warps.size(), Biome.BANDS.size()])
+	var highest_warp := INF
+	for w in warps:
+		highest_warp = minf(highest_warp, (w as Node2D).position.y)
+	_ok(goal.y < highest_warp, "goal sits above the last checkpoint (goal y=%.0f, warp y=%.0f)"
+		% [goal.y, highest_warp])
+	var anchors: Array[Vector2] = []
+	for a in m.get_node("Anchors").get_children():
+		anchors.append((a as Node2D).position)
+	_ok(anchors.size() > 0, "the tower has tongue knobs (%d)" % anchors.size())
+
+	if grid_ok:
+		_reach_tests(layers, anchors, goal)
+	else:
+		_ok(false, "route reachability (skipped: the play layers do not share one grid)")
+	world.free()
+
+# every terrain in every referenced tileset must cover its mode's full pattern
+# set, and a terrain with zero tiles is a hard fail: a generator painting it
+# writes nothing and reports no error (RELEASE_PLAN §7.1 change 3).
+func _tileset_tests(all_layers: Array[TileMapLayer]) -> void:
+	_section("tilesets")
+	var sets: Array[TileSet] = []
+	for tl in all_layers:
+		if tl.tile_set and not sets.has(tl.tile_set):
+			sets.append(tl.tile_set)
+	_ok(sets.size() > 0, "the world references at least one tileset (%d distinct)" % sets.size())
+	for ts in sets:
+		var path := ts.resource_path
+		if ts.get_terrain_sets_count() == 0:
+			_ok(false, "%s declares a terrain set" % path)
+			continue
+		var mode := ts.get_terrain_set_mode(0)
+		var bits: Array = BLOB_BITS
+		var want := 47
+		var mode_name := "MATCH_CORNERS_AND_SIDES"
+		if mode == TileSet.TERRAIN_MODE_MATCH_SIDES:
+			bits = SIDE_BITS
+			want = 16
+			mode_name = "MATCH_SIDES"
+		elif mode == TileSet.TERRAIN_MODE_MATCH_CORNERS:
+			bits = CORNER_BITS
+			want = 16
+			mode_name = "MATCH_CORNERS"
+		print("   %s — mode %d %s, %d terrains, expect %d patterns each"
+			% [path, mode, mode_name, ts.get_terrains_count(0), want])
+		for terrain in ts.get_terrains_count(0):
+			var tname := ts.get_terrain_name(0, terrain)
+			var seen := {}
+			var tiles := 0
+			for si in ts.get_source_count():
+				var src := ts.get_source(ts.get_source_id(si)) as TileSetAtlasSource
+				if src == null:
+					continue
+				for ti in src.get_tiles_count():
+					var coord := src.get_tile_id(ti)
+					for ai in src.get_alternative_tiles_count(coord):
+						var td := src.get_tile_data(coord, src.get_alternative_tile_id(coord, ai))
+						if td.terrain_set != 0 or td.terrain != terrain:
+							continue
+						tiles += 1
+						var pattern := 0
+						for i in bits.size():
+							if td.get_terrain_peering_bit(bits[i]) == terrain:
+								pattern |= 1 << i
+						seen[pattern] = true
+			_ok(tiles > 0, "%s terrain %d '%s' has %d tiles (0 would paint nothing, silently)"
+				% [path.get_file(), terrain, tname, tiles])
+			if tiles > 0:
+				_ok(seen.size() == want, "%s terrain %d '%s' covers %d/%d %s patterns"
+					% [path.get_file(), terrain, tname, seen.size(), want, mode_name])
+
+# the solid set below is a single dict keyed by cell coords, so it is only
+# meaningful if every play layer sits on the SAME world grid. Assert it instead
+# of assuming it — one layer on a different tile size or scale would silently
+# fuse two different grids.
+func _grid_tests(layers: Array[TileMapLayer]) -> bool:
+	_section("grid alignment")
+	if layers.is_empty():
+		_ok(false, "there is at least one play layer")
+		return false
+	var origin: Vector2 = layers[0].to_global(layers[0].map_to_local(Vector2i.ZERO))
+	var step: Vector2 = layers[0].to_global(layers[0].map_to_local(Vector2i.ONE)) - origin
+	var aligned := true
+	for tl in layers:
+		var o: Vector2 = tl.to_global(tl.map_to_local(Vector2i.ZERO))
+		var s: Vector2 = tl.to_global(tl.map_to_local(Vector2i.ONE)) - o
+		if not o.is_equal_approx(origin) or not s.is_equal_approx(step):
+			aligned = false
+			print("   %s: origin %s step %s (expected %s / %s)" % [tl.name, o, s, origin, step])
+	_ok(aligned, "all play layers share one world grid (cell %.1f x %.1f px at %s)"
+		% [step.x, step.y, origin])
+	return aligned
+
+func _surface_tests(layers: Array[TileMapLayer]) -> void:
+	_section("surface data")
 	var counts := {}
-	for tl: TileMapLayer in layers:
+	for tl in layers:
 		var band_counts := {"ice": 0, "crumble": 0, "": 0}
 		for cell in tl.get_used_cells():
 			var td := tl.get_cell_tile_data(cell)
@@ -86,36 +317,61 @@ func _static_tests() -> void:
 	_ok(counts["Castle"]["crumble"] >= 10, "Castle has crumble floors (%d)" % counts["Castle"]["crumble"])
 	_ok(counts["Woods"]["crumble"] == 0, "Woods has no crumble tiles")
 
-	# markers
-	var m := world.get_node("Markers")
-	var goal: Vector2 = (m.get_node("Goal") as Marker2D).position
-	_ok(goal.y < -18000.0, "goal is at the true summit (y=%.0f)" % goal.y)
-	var warps := m.get_node("Warps").get_children()
-	_ok(warps.size() == 7, "7 checkpoint warps (found %d)" % warps.size())
-
-	# route reachability graph: platform-run tops + anchors + goal.
-	# Only COLLIDABLE tiles count (decor isn't ground), and multi-cell tiles
-	# (2x2 blocks) are expanded to every grid cell they cover.
-	var tops: Array[Vector2] = []           # world-px top-centres of platform runs
-	var solid := {}                          # all solid cells (world cell coords)
+# ------------------------------------------------------------ reachability
+# route graph: platform-run tops + knobs + goal. Only COLLIDABLE tiles count
+# (decor isn't ground), and multi-cell tiles (2x2 blocks) expand to every grid
+# cell they cover — resolved through EACH LAYER'S OWN tileset.
+func _reach_tests(layers: Array[TileMapLayer], anchors: Array[Vector2], goal: Vector2) -> void:
+	_section("route reachability")
+	var origin: Vector2 = layers[0].to_global(layers[0].map_to_local(Vector2i.ZERO))
+	var step: Vector2 = layers[0].to_global(layers[0].map_to_local(Vector2i.ONE)) - origin
+	var solid := {}
 	var per_layer := {}
-	for tl: TileMapLayer in layers:
+	var collidable := 0
+	var bad_source := 0
+	var bad_atlas := 0
+	for tl in layers:
+		var ts: TileSet = tl.tile_set
 		var s := {}
 		for cell in tl.get_used_cells():
 			var td := tl.get_cell_tile_data(cell)
 			if td == null or td.get_collision_polygons_count(0) == 0:
 				continue
+			collidable += 1
 			var size := Vector2i.ONE
-			var src := ts.get_source(tl.get_cell_source_id(cell)) as TileSetAtlasSource
-			if src:
-				size = src.get_tile_size_in_atlas(tl.get_cell_atlas_coords(cell))
+			var sid := tl.get_cell_source_id(cell)
+			var src: TileSetAtlasSource = null
+			if ts and ts.has_source(sid):
+				src = ts.get_source(sid) as TileSetAtlasSource
+			if src == null:
+				# the stale-tileset symptom: a source id that this layer's own
+				# tileset does not define. Never skip it quietly.
+				bad_source += 1
+				if bad_source <= 5:
+					print("   %s cell %s: source id %d is not in %s" % [tl.name, cell, sid, ts.resource_path if ts else "<null>"])
+			else:
+				var sz := src.get_tile_size_in_atlas(tl.get_cell_atlas_coords(cell))
+				if sz.x > 0 and sz.y > 0:
+					size = sz
+				else:
+					bad_atlas += 1
+					if bad_atlas <= 5:
+						print("   %s cell %s: atlas size %s at coords %s" % [tl.name, cell, sz, tl.get_cell_atlas_coords(cell)])
 			for dy in size.y:
 				for dx in size.x:
 					s[cell + Vector2i(dx, dy)] = true
 		per_layer[tl] = s
 		for k in s.keys():
 			solid[k] = true
-	for tl: TileMapLayer in layers:
+	_ok(bad_source == 0, "every collidable cell resolves against its own layer's tileset (%d unresolved)" % bad_source)
+	_ok(bad_atlas == 0, "every collidable cell has a positive atlas size (%d negative)" % bad_atlas)
+	print("   %d collidable cells -> %d expanded solid cells" % [collidable, solid.size()])
+
+	# maximal horizontal runs of collidable cells with nothing collidable above
+	var tops: Array[Vector2] = []
+	var seen_top := {}
+	var dupes := 0
+	for tl in layers:
 		var by_row := {}
 		for cell in per_layer[tl].keys():
 			if not solid.has(cell + Vector2i.UP):
@@ -125,21 +381,32 @@ func _static_tests() -> void:
 		for y in by_row.keys():
 			var xs: Array = by_row[y]
 			xs.sort()
-			var s: int = xs[0]
+			var a: int = xs[0]
 			var p: int = xs[0]
 			for i in range(1, xs.size() + 1):
 				if i < xs.size() and xs[i] == p + 1:
 					p = xs[i]
 					continue
-				tops.append(Vector2((s + p + 1) * 0.5 * TW, y * TW))
+				var pos := origin + Vector2((a + p) * 0.5, float(y) - 0.5) * step
+				if seen_top.has(pos):
+					dupes += 1
+				else:
+					seen_top[pos] = true
+					tops.append(pos)
 				if i < xs.size():
-					s = xs[i]
+					a = xs[i]
 					p = xs[i]
-	var anchors: Array[Vector2] = []
-	for a in m.get_node("Anchors").get_children():
-		anchors.append(a.position)
+	var rows := {}
+	for t in tops:
+		rows[t.y] = true
+	print("   %d platform top runs (%d distinct rows, %d duplicate runs across layers)"
+		% [tops.size(), rows.size(), dupes])
+	_ok(tops.size() > 0, "the world has platform runs to stand on (%d)" % tops.size())
+	if tops.is_empty() or not model_ok:
+		_ok(false, "route reachability (skipped: no runs, or the reach model failed to load)")
+		return
 
-	# BFS from the lowest wide run (the ground) upward to the goal
+	# BFS from the lowest run (the ground) upward
 	var start := tops[0]
 	for t in tops:
 		if t.y > start.y:
@@ -151,61 +418,176 @@ func _static_tests() -> void:
 		for t in tops:
 			if reached.has(t):
 				continue
-			if _jump_reach(from, t) or _swing_reach(from, t, anchors) or _pull_reach(from, t):
+			# cheapest edge first; _swing_miss is O(knobs)
+			if _jump_miss(from, t) <= 1.0 or _pull_miss(from, t) <= 1.0 or _swing_miss(from, t, anchors, true) <= 1.0:
 				reached[t] = true
 				frontier.append(t)
+	var ceiling := start.y
+	for r in reached.keys():
+		ceiling = minf(ceiling, (r as Vector2).y)
 	var goal_ok := false
-	for t in reached.keys():
-		if (t as Vector2).distance_to(goal) < 260.0:
+	for r in reached.keys():
+		if (r as Vector2).distance_to(goal) < goal_capture:
 			goal_ok = true
-	_ok(goal_ok, "goal unreachable from the ground (reached %d/%d runs)" % [reached.size(), tops.size()])
-	if not goal_ok:
-		# diagnostics: the lowest unreached runs and their closest miss
-		var un: Array[Vector2] = []
-		for t in tops:
-			if not reached.has(t):
-				un.append(t)
-		un.sort_custom(func(x, y): return x.y > y.y)
-		for i in mini(un.size(), 6):
-			var best := Vector2.INF
-			var bd := 1e9
-			for r in reached.keys():
-				var d: float = (un[i] - (r as Vector2)).length()
-				if d < bd:
-					bd = d
-					best = r
-			print("  unreached (%.0f, %.0f): nearest reached (%.0f, %.0f) rise=%.0f dx=%.0f"
-				% [un[i].x, un[i].y, best.x, best.y, best.y - un[i].y, absf(un[i].x - best.x)])
-	world.free()
+			break
+	print("   ground start %s (%.1f m), reached %d/%d runs, ceiling %.1f m, goal at %.1f m"
+		% [start, (spawn_y - start.y) / Coords.PX_PER_M, reached.size(), tops.size(),
+		(spawn_y - ceiling) / Coords.PX_PER_M, (spawn_y - goal.y) / Coords.PX_PER_M])
+	_ok(goal_ok, "goal is reachable from the ground (reached %d/%d runs, ceiling %.1f m)"
+		% [reached.size(), tops.size(), (spawn_y - ceiling) / Coords.PX_PER_M])
+	if goal_ok:
+		print("   NOTE: connected under an UNVERIFIED model (provenance '%s') — not proof of a climbable tower." % model_status)
+	else:
+		_diagnose(tops, reached, anchors, goal)
 
-func _jump_reach(a: Vector2, b: Vector2) -> bool:
+# on failure, say exactly where the route dies and which verb came closest
+func _diagnose(tops: Array[Vector2], reached: Dictionary, anchors: Array[Vector2], goal: Vector2) -> void:
+	var un: Array[Vector2] = []
+	for t in tops:
+		if not reached.has(t):
+			un.append(t)
+	un.sort_custom(func(x: Vector2, y: Vector2) -> bool: return x.y > y.y)
+	print("\n   ROUTE DIAGNOSTIC — %d unreached runs, lowest %d listed bottom-up"
+		% [un.size(), mini(un.size(), 5)])
+	for i in mini(un.size(), 5):
+		_explain(un[i], reached, anchors, i == 0)
+	# the goal itself: which reached run got closest to it
+	var gd := INF
+	var gnear := Vector2.ZERO
+	for r in reached.keys():
+		var d: float = (r as Vector2).distance_to(goal)
+		if d < gd:
+			gd = d
+			gnear = r
+	print("   goal %s: closest reached run %s is %.0f px away (capture radius %.0f px)"
+		% [goal, gnear, gd, goal_capture])
+
+func _explain(target: Vector2, reached: Dictionary, anchors: Array[Vector2], verbose: bool) -> void:
+	var near := Vector2.ZERO
+	var nd := INF
+	var best := {"jump": INF, "pull": INF, "swing": INF}
+	var from := {"jump": Vector2.ZERO, "pull": Vector2.ZERO, "swing": Vector2.ZERO}
+	for r in reached.keys():
+		var a: Vector2 = r
+		var d := a.distance_to(target)
+		if d < nd:
+			nd = d
+			near = a
+		var mj := _jump_miss(a, target)
+		if mj < best["jump"]:
+			best["jump"] = mj
+			from["jump"] = a
+		var mp := _pull_miss(a, target)
+		if mp < best["pull"]:
+			best["pull"] = mp
+			from["pull"] = a
+		var ms := _swing_miss(a, target, anchors, false)
+		if ms < best["swing"]:
+			best["swing"] = ms
+			from["swing"] = a
+	var winner := "jump"
+	for k in best.keys():
+		if best[k] < best[winner]:
+			winner = k
+	print("   unreached %s (%.1f m)" % [target, (spawn_y - target.y) / Coords.PX_PER_M])
+	print("     nearest reached run %s (%.1f m): rise %+.0f px, dx %.0f px, gap %.0f px"
+		% [near, (spawn_y - near.y) / Coords.PX_PER_M, near.y - target.y, absf(near.x - target.x), nd])
+	print("     closest edge: %s, miss %.2fx" % [winner.to_upper(), best[winner]])
+	if not verbose:
+		return
+	for k in ["jump", "pull", "swing"]:
+		var a: Vector2 = from[k]
+		var mark := " <- closest" if k == winner else ""
+		if best[k] == INF:
+			print("       %-5s  impossible (no candidate edge of this type)%s" % [k, mark])
+			continue
+		print("       %-5s  miss %.2fx  from %s  rise %+.0f dx %.0f  — %s%s"
+			% [k, best[k], a, a.y - target.y, absf(a.x - target.x), _why(k, a, target, anchors), mark])
+
+func _why(kind: String, a: Vector2, b: Vector2, anchors: Array[Vector2]) -> String:
+	var rise := a.y - b.y
+	var dx := absf(a.x - b.x)
+	match kind:
+		"jump":
+			if rise > 0.0:
+				if rise / jump_rise >= dx / jump_dx:
+					return "rise %.0f px vs jump_rise_px %.0f" % [rise, jump_rise]
+				return "dx %.0f px vs jump_dx_px %.0f" % [dx, jump_dx]
+			return "dx %.0f px vs drop_dx_px %.0f (falling)" % [dx, drop_dx]
+		"pull":
+			if Biome.band((spawn_y - b.y) / Coords.PX_PER_M).get("anchors_only", false):
+				return "band is anchors_only — terrain refuses the tongue"
+			if rise <= 0.0:
+				return "target is not above (rise %+.0f px) — a pull only goes up" % rise
+			if rise / (tongue - pull_margin) >= dx / pull_dx:
+				return "rise %.0f px vs tongue_max_len_px %.0f - pull_rise_margin_px %.0f" % [rise, tongue, pull_margin]
+			return "dx %.0f px vs pull_dx_px %.0f" % [dx, pull_dx]
+		_:
+			var k := _best_knob(a, b, anchors)
+			if k == Vector2.INF:
+				return "no knob in the world"
+			var terms := {
+				"grab reach %.0f px vs tongue+slack %.0f" % [k.distance_to(a), tongue + swing_slack]: k.distance_to(a) / (tongue + swing_slack),
+				"landing %.0f px below the knob vs tongue_max_len_px %.0f" % [b.y - k.y, tongue]: maxf(b.y - k.y, 0.0) / tongue,
+				"landing %.0f px above the knob vs swing_up_px %.0f" % [k.y - b.y, swing_up]: maxf(k.y - b.y, 0.0) / swing_up,
+				"landing dx %.0f px from the knob vs swing_dx_px %.0f" % [absf(b.x - k.x), swing_dx]: absf(b.x - k.x) / swing_dx,
+			}
+			var worst := ""
+			var wv := -1.0
+			for t in terms.keys():
+				if terms[t] > wv:
+					wv = terms[t]
+					worst = t
+			return "via knob %s: %s" % [k, worst]
+
+# ---- edge models. miss <= 1.0 means the edge exists; the ratio is how far
+# outside the envelope it is, so the diagnostics and the graph can never disagree.
+func _jump_miss(a: Vector2, b: Vector2) -> float:
 	var rise := a.y - b.y   # positive = b higher
 	var dx: float = absf(a.x - b.x)
 	if rise > 0.0:
-		return rise <= JUMP_RISE and dx <= JUMP_DX
-	return dx <= DROP_DX    # dropping down/steering is always allowed
+		return maxf(rise / jump_rise, dx / jump_dx)
+	return dx / drop_dx     # dropping down/steering is always allowed
 
 # tongue-pull straight up onto nearby terrain (any band except anchors-only Ice)
-func _pull_reach(a: Vector2, b: Vector2) -> bool:
-	const Biome := preload("res://Biome.gd")
-	if Biome.band((-40.0 - b.y) / 100.0).get("anchors_only", false):
-		return false
+func _pull_miss(a: Vector2, b: Vector2) -> float:
+	if Biome.band((spawn_y - b.y) / Coords.PX_PER_M).get("anchors_only", false):
+		return INF
 	var rise := a.y - b.y
-	return rise > 0.0 and rise <= TONGUE - 60.0 and absf(a.x - b.x) <= 250.0
+	if rise <= 0.0:
+		return INF
+	return maxf(rise / (tongue - pull_margin), absf(a.x - b.x) / pull_dx)
 
-func _swing_reach(a: Vector2, b: Vector2, anchors: Array[Vector2]) -> bool:
+# grasp a knob from a (below/near it), release onto b (near/above the knob)
+func _swing_miss(a: Vector2, b: Vector2, anchors: Array[Vector2], early: bool) -> float:
+	var best := INF
 	for k in anchors:
-		# knob graspable from a (below/near it), landing b near/above the knob
-		if k.distance_to(a) > TONGUE + 120.0:   # +120: mid-air grab after a hop
-			continue
-		if b.y > k.y + TONGUE or k.y - b.y > SWING_UP:
-			continue
-		if absf(b.x - k.x) <= SWING_DX:
-			return true
-	return false
+		var m: float = k.distance_to(a) / (tongue + swing_slack)   # +slack: mid-air grab after a hop
+		m = maxf(m, maxf(b.y - k.y, 0.0) / tongue)
+		m = maxf(m, maxf(k.y - b.y, 0.0) / swing_up)
+		m = maxf(m, absf(b.x - k.x) / swing_dx)
+		if m < best:
+			best = m
+			if early and best <= 1.0:
+				return best
+	return best
+
+func _best_knob(a: Vector2, b: Vector2, anchors: Array[Vector2]) -> Vector2:
+	var best := INF
+	var pick := Vector2.INF
+	for k in anchors:
+		var m: float = k.distance_to(a) / (tongue + swing_slack)
+		m = maxf(m, maxf(b.y - k.y, 0.0) / tongue)
+		m = maxf(m, maxf(k.y - b.y, 0.0) / swing_up)
+		m = maxf(m, absf(b.x - k.x) / swing_dx)
+		if m < best:
+			best = m
+			pick = k
+	return pick
 
 # ---------------------------------------------------------------- tier 2
 func _sim_tests() -> void:
+	_section("physics sim")
 	var main: Node2D = (load("res://Main.tscn") as PackedScene).instantiate()
 	root.add_child(main)
 	for i in 30:
@@ -216,9 +598,11 @@ func _sim_tests() -> void:
 	var settled := await _wait_grounded(player)
 	_ok(settled, "frog settles on the ground")
 
-	# jump apex ≈ 142px (impulse 560, gravity 1100) — from open ground: the spawn
-	# column sits under a low platform ceiling, so jump from clear sky instead
-	_teleport(player, Vector2(-350, -20))
+	# jump apex, POST-rescale: the measured PRE apex is 129.442253 px = 3.111593
+	# cells, and the rescale is a spatial similarity, so POST is the same 3.111593
+	# cells = 49.785482 px. From open ground: the spawn column sits under a low
+	# platform ceiling, so jump from clear sky instead.
+	_teleport(player, Vector2(-134.615385, -7.692308))
 	await _wait_grounded(player)
 	var y0 := player.global_position.y
 	Input.action_press("jump")
@@ -232,14 +616,16 @@ func _sim_tests() -> void:
 		if player.linear_velocity.y > 0.0 and player.is_grounded():
 			break
 	var rise := y0 - apex
-	_ok(rise > 120.0 and rise < 175.0, "jump apex %.0fpx (expected 120-175)" % rise)
+	_ok(rise > 46.153846 and rise < 67.307692,
+		"jump apex %.2fpx = %.3f cells (expected 46.15-67.31 px, measured baseline 49.785)"
+		% [rise, rise / Coords.CELL_PX])
 
 	# ice traction: horizontal speed decays far slower on ice than on brick
-	var decay_brick := await _decay_test(player, Vector2(0, -80))
+	var decay_brick := await _decay_test(player, Vector2(0, -30.769231))
 	var ice_layer: TileMapLayer = game.world.get_node("Ice")
-	var ice_spot := ice_layer.to_global(ice_layer.map_to_local(_widest_top(ice_layer))) + Vector2(0, -50)
+	var ice_spot := ice_layer.to_global(ice_layer.map_to_local(_widest_top(ice_layer))) + Vector2(0, -19.230769)
 	var decay_ice := await _decay_test(player, ice_spot)
-	_ok(decay_brick > 150.0 and decay_ice >= 0.0 and decay_ice < decay_brick * 0.25,
+	_ok(decay_brick > 57.692308 and decay_ice >= 0.0 and decay_ice < decay_brick * 0.25,
 		"ice slides (speed lost: ice %.0f vs brick %.0f px/s)" % [decay_ice, decay_brick])
 
 	# crumble: stand on a castle crumble tile -> it collapses, then respawns
@@ -258,7 +644,7 @@ func _sim_tests() -> void:
 				break
 	_ok(found, "castle crumble tile exists")
 	if found:
-		_teleport(player, castle.to_global(castle.map_to_local(crumble_cell)) + Vector2(0, -50))
+		_teleport(player, castle.to_global(castle.map_to_local(crumble_cell)) + Vector2(0, -19.230769))
 		await _wait_grounded(player)
 		var gone := false
 		for i in 120:   # 2s @60hz — collapse fires at 0.5s of standing
@@ -287,22 +673,24 @@ func _sim_tests() -> void:
 			if player.is_grounded():
 				landed = true
 				break
-		landed = landed and player.global_position.distance_to(wp) < 400.0
+		landed = landed and player.global_position.distance_to(wp) < 153.846154
 		_ok(landed, "warp %d lands on a floor near its point" % (wi + 1))
 	main.free()
 
-# teleport, settle, set vx=200 with no input, measure speed lost over 0.4s
+# teleport, settle, set vx to the post-rescale probe speed (200 pre px/s x 5/13)
+# with no input, then measure the speed lost over 0.4 s. The window is 58 ticks
+# either side of the rescale: time is invariant.
 func _decay_test(player: RigidBody2D, spot: Vector2) -> float:
 	_teleport(player, spot)
 	if not await _wait_grounded(player):
 		return -1.0   # never landed — fails the comparison check explicitly
-	print("  decay: standing on '%s' at %s" % [player.surface_of(player.ground_hit), player.global_position])
+	print("   decay: standing on '%s' at %s" % [player.surface_of(player.ground_hit), player.global_position])
 	# velocity goes through the NODE property: the player's _physics_process
 	# writes its cached linear_velocity back every tick, clobbering server-only writes
-	player.linear_velocity = Vector2(200, 0)
+	player.linear_velocity = Vector2(76.923077, 0)
 	for i in 58:   # 0.4s at 144Hz physics
 		await physics_frame
-	return 200.0 - player.linear_velocity.x
+	return 76.923077 - player.linear_velocity.x
 
 # RigidBody teleport that actually sticks mid-simulation: setting global_position
 # from an awaited physics_frame gets overwritten by the physics server sync.
