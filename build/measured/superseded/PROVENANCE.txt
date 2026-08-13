@@ -1,0 +1,23 @@
+SUPERSEDED MEASUREMENT RECORD — the T1 moveset freeze as it stood BEFORE L59.
+Kept verbatim, never regenerated, never read by any test or tool.
+
+  moveset_contract_pre_L59.json   was tests/targets/moveset.json
+  moveset_raw_pre_L59.json        was build/measured/moveset.json
+  MOVESET_pre_L59.md              was docs/MOVESET.md
+
+Measured 2026-08-13 03:07:50 at git_sha 5e337c9a9048e45b899023b38f7a891e93c9abd2,
+against effective isotropic damping k = 0.25 s^-1 (body 0.15 COMBINE space 0.10).
+
+WHY THEY ARE HERE. L59(b) moved k to 0.12 (body 0.02 + space 0.10) and L60 rules
+that every measurement predating that change is invalid. Damping is isotropic, so
+the apex, the airtime, the fall curve and the lateral authority all re-time
+TOGETHER — none of these numbers can be scaled into the new build, only re-taken.
+
+THEY ARE SUPERSEDED, NOT VIOLATED. Every figure in these three files was a correct
+measurement of a build that no longer exists, and they are the evidence of what
+the game was. The live pair (tests/targets/moveset.json + docs/MOVESET.md) carries
+the delta table against them in its section 15.
+
+Re-take, do not edit:
+  Godot_v4.7-stable_win64.exe --headless --path <repo> \
+      --script res://tools/measure_baseline.gd -- --t1

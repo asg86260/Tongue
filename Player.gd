@@ -22,7 +22,18 @@ const CAP_STIFFEN := 5.0     # — rope gets this much stiffer past its max (gra
 const AIR_NUDGE := 146.153846 # M·L·T⁻² small left/right air control while swinging
 const AIR_STRAFE_MAX := 73.076923 # L·T⁻¹ cap on horizontal speed strafing can build in free air
 const BODY_MASS := 1.0       # M — INVARIANT (mass is held fixed; that is what makes force scale like length)
-const TONGUE_SPEED := 1000.0 # L·T⁻¹ px/sec the tongue shoots out & retracts (2600 x 5/13, exact)
+const TONGUE_SPEED := 3000.0 # L·T⁻¹ px/sec the tongue shoots out & retracts. 75 m/s.
+                             # T0's rescale landed the exact quotient 1000.0 (2600 x 5/13); T1
+                             # RAISES it under L45's tongue-speed law, which is a moveset
+                             # decision inside the L12 freeze, not a rescale:
+                             #     R_perp(V) = MAX_LEN * sqrt(1 - V^2/S^2)   must be >= 0.80 * MAX_LEN
+                             # at V = v_term_dive. sqrt(1 - 1800^2/S^2) >= 0.80 solves to S >= 3000
+                             # EXACTLY, so 3000 is the law's floor and its shipped value (RELEASE_PLAN
+                             # §4.5.2's S-table freezes the same number). Measured at this value:
+                             #     R_perp(1200)/MAX_LEN = 0.916515   R_perp(1800)/MAX_LEN = 0.800000
+                             # Below v_term the old 1000.0 made S < V, which collapsed the grab cone to
+                             # arccos(sqrt(1 - S^2/V^2)) = 56.4 deg off straight-down and left R_perp
+                             # undefined — L19's recovery grabs could not physically fire.
 const JUMP_IMPULSE := 215.384615 # L·T⁻¹ — a VELOCITY despite the name (written to linear_velocity.y).
                                  # Moves jointly with project.godot's default_gravity: scaling one
                                  # without the other is what breaks apex-in-cells and airtime-in-ticks.
@@ -36,6 +47,36 @@ const BODY_RADIUS := 7.0     # L — PINNED to an integer (naive 18 x 5/13 = 6.9
                              # r=8 would match the 16 px sprite but jams a 1-cell chimney;
                              # r=7 leaves 2 px of clearance. THE one definition site.
 const FROG_DIR := "res://assets/FROGLET_16x16_Sprite/green/PNG/"
+
+# ---- T1 moveset knobs (jump cut, coyote/buffer ticks, dive, reel, mantle) ----
+# The T0 rescale constants stay above, in this file, because docs/COORDINATES.md
+# §3.2 names them here. Everything T1 ADDS lives in tuning/Move.gd so nothing is
+# stated in two places. See that file for the dimension of every key.
+const MOVE := preload("res://tuning/move_base.tres")
+
+# ---- THE HITBOX (T1 ruling 6) ----
+# A 14x14 axis-aligned box with its four corners cut at CHAMFER px, as an
+# 8-point convex hull. Replaces the frictionless r7 circle. HALF-EXTENTS ARE
+# EXACTLY BODY_RADIUS on both axes, which is what keeps §4.5.2's shaft
+# arithmetic (x_wall_band = 12.0 - 0.175) valid without re-deriving it.
+#   flat bottom -> landing and standing on a lip is predictable (the complaint)
+#   flat sides  -> stable wall slides
+#   cut corners -> swings still SHED off platform corners instead of snagging,
+#                  which Player.gd's friction 0.0 and L13's "no wall cling"
+#                  both depend on. Friction STAYS 0.0.
+const CHAMFER := 3.0         # L — corner cut, on the pixel grid. 3√2 = 4.243 px of bevel.
+const BODY_HULL := [                                 # -> PackedVector2Array in _ready
+	Vector2(-BODY_RADIUS + CHAMFER, -BODY_RADIUS),   # top edge, left end
+	Vector2( BODY_RADIUS - CHAMFER, -BODY_RADIUS),   # top edge, right end
+	Vector2( BODY_RADIUS, -BODY_RADIUS + CHAMFER),   # right edge, top end
+	Vector2( BODY_RADIUS,  BODY_RADIUS - CHAMFER),   # right edge, bottom end
+	Vector2( BODY_RADIUS - CHAMFER,  BODY_RADIUS),   # bottom edge, right end
+	Vector2(-BODY_RADIUS + CHAMFER,  BODY_RADIUS),   # bottom edge, left end
+	Vector2(-BODY_RADIUS,  BODY_RADIUS - CHAMFER),   # left edge, bottom end
+	Vector2(-BODY_RADIUS, -BODY_RADIUS + CHAMFER),   # left edge, top end
+]
+const ANCHOR_CAPTURE_R := 6.0  # L — fallback capture radius when a knob declares none
+                               # (World's default). L43's per-class capture_r is T1 step 6b.
 
 # ---- zone gimmicks (per-band params live in Biome.BANDS) ----
 const Biome := preload("res://Biome.gd")
@@ -64,9 +105,17 @@ var aim_override := Vector2.INF  # testing hook: world-space aim point; INF = us
 func aim_point() -> Vector2:
 	return get_global_mouse_position() if aim_override.x == INF else aim_override
 var jump_was := false
-var has_tongue := true   # one tongue per airtime; recharges on touching ground
+var has_tongue := true   # one tongue per airtime; SPENT ON FIRE (L14), recharges on ground
 var attach_t := 0.0      # how long the current grip has held (crumble-grip zones)
 var gtime := 0.0         # gameplay clock (wind gusts)
+# ---- L41 tick counters. PHYSICS TICKS, never seconds and never frames. ----
+var coyote_left := 0        # ticks of coyote time left (refilled to MOVE.coyote_ticks on ground)
+var buffer_left := 0        # ticks a jump press stays live looking for ground
+var jump_cut_armed := false # this rise came from a jump and has not been cut short yet
+# ---- dive / rope / mantle state ----
+var diving := false         # holding dive in free air: heavier gravity + the 45 m/s clamp
+var reel_manual := false    # the player has driven rest_len on THIS grip; stop auto-reeling
+var _ccd_rearm := 0         # ticks of CCD parking left across a mantle teleport
 # ---- tile surfaces (painted per-tile via TileSet custom data "surface") ----
 var ground_hit := {}     # last downward ground raycast result ({} when airborne)
 var hit_surface := ""    # surface type of the tongue's pending target
@@ -88,7 +137,20 @@ var chomp := 0.0              # swallow-squash timer, decays
 
 func _ready() -> void:
 	mass = BODY_MASS
-	linear_damp = 0.15   # T⁻¹ — INVARIANT under the rescale
+	# L59(b) — SWING DAMPING IS ONE SWEEPABLE KNOB, and the knob is the EFFECTIVE
+	# damping the body actually feels, not the body's share of it. linear_damp_mode
+	# is COMBINE (the default), so Godot adds project.godot's
+	# physics/2d/default_linear_damp to this body's value; quoting only the body's
+	# 0.15 is what let the plan's own text disagree with the 0.25 the swing decays
+	# at. Subtracting the space default here means MOVE.damp_effective IS the
+	# combined k, and the harness's `default_linear_damp + player.linear_damp`
+	# reads back exactly the number that was swept.
+	# The floor is the space default: k below it needs project.godot to move too.
+	var space_damp := float(ProjectSettings.get_setting("physics/2d/default_linear_damp"))
+	if MOVE.damp_effective < space_damp:
+		push_warning("MOVE.damp_effective %.3f is below physics/2d/default_linear_damp %.3f; effective damping floors at the space default"
+			% [MOVE.damp_effective, space_damp])
+	linear_damp = maxf(0.0, MOVE.damp_effective - space_damp)  # T⁻¹
 	angular_damp = 2.0   # T⁻¹ — INVARIANT under the rescale
 	can_sleep = false
 	collision_layer = 2
@@ -104,11 +166,27 @@ func _ready() -> void:
 	max_contacts_reported = 4
 	contact_monitor = true
 	var cs := CollisionShape2D.new()
-	var shape := CircleShape2D.new()
-	shape.radius = BODY_RADIUS   # one definition site — never re-state the literal
+	# the chamfered box (T1 ruling 6). BODY_HULL is ALREADY a convex polygon in
+	# consistent winding, so it is assigned directly: set_point_cloud ran
+	# Geometry2D.convex_hull over it, which returns a CLOSED polygon and gave the
+	# octagon a 9th point — a duplicate of the first, i.e. one zero-length edge in
+	# the solver. Measured: set_point_cloud -> 9 points, set_points -> the same 8
+	# in the same cyclic order and the same winding. The winding of BODY_HULL is
+	# now load-bearing, which is why the list is ordered and commented.
+	var shape := ConvexPolygonShape2D.new()
+	shape.points = PackedVector2Array(BODY_HULL)
 	cs.shape = shape
 	add_child(cs)
 	_build_frog()
+
+# L16 TERMINAL VELOCITY, applied AFTER the engine has integrated gravity, damping
+# and every applied force — which is exactly what _integrate_forces is. The clamp
+# is on vy only: raising linear_damp instead would be isotropic and would re-time
+# every swing.
+func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
+	var vmax: float = MOVE.v_term_dive if diving else MOVE.v_term
+	if state.linear_velocity.y > vmax:
+		state.linear_velocity.y = vmax
 
 # load a frog sheet as a normally-imported texture (cached). Using load() instead of
 # Image.load_from_file means it works in exported builds AND doesn't spam import warnings.
@@ -173,6 +251,9 @@ func is_grounded() -> bool:
 	# ray extension PINNED to 3 (naive 7 x 5/13 = 2.692308). It reaches 0.625 cells
 	# below the centre against 0.600962 pre, so this test fires ~0.29 ticks earlier
 	# on descent — which is why airtime is gated on the centre plane, not on this.
+	# Still correct against the chamfered box: the hull's flat bottom sits at
+	# +BODY_RADIUS and spans x = ±(BODY_RADIUS − CHAMFER), so x = 0 is on the sole
+	# and the ray clears the body's base by the same 3 px it did under the circle.
 	var q := PhysicsRayQueryParameters2D.create(from, from + Vector2(0, BODY_RADIUS + 3.0), 1)
 	q.exclude = [get_rid()]
 	ground_hit = space.intersect_ray(q)
@@ -203,14 +284,33 @@ func _fire() -> void:
 	if aim.length() < 1.0:
 		return
 	aim_dir = aim.normalized()
+	# L14 — THE TONGUE IS SPENT ON FIRE, NOT ON HIT. The shot is the cost: a hit,
+	# a whiff, a cancel and a slip all pay the same. Touching ground with nothing
+	# out recharges it, so a grounded fire is free — which is what §4.5.2's
+	# grounded pylon grab relies on, and is the whole of what "the ground-grab
+	# loophole" now means. THERE IS NO WAY BACK MID-AIR: L15's break-refund was
+	# deleted 2026-08-13, so one fire per airtime is absolute.
+	has_tongue = false
 	var space := get_world_2d().direct_space_state
 	var q := PhysicsRayQueryParameters2D.create(
 		global_position, global_position + aim_dir * MAX_LEN, 1)
 	q.exclude = [get_rid()]
 	var hit := space.intersect_ray(q)
+	var terrain_d := INF
+	if not hit.is_empty():
+		terrain_d = global_position.distance_to(hit["position"])
+	# L20: anchor knobs are OFF collision layer 1, so the raycast above cannot see
+	# them. They get an explicit query instead — nearest knob whose capture disc
+	# the aim ray passes through, no farther than the first terrain hit.
+	var knob := _anchor_along(aim_dir, minf(terrain_d, MAX_LEN))
 	tlen = 0.0
 	tstate = 1                # start extending; the hit isn't confirmed until the tip arrives
-	if hit.is_empty():
+	if knob.x != INF:
+		thit = true
+		anchor = knob        # body-relative attach to the knob CENTRE, not its rim
+		hit_surface = ""     # a knob is not terrain: it never "nosticks" and it is
+		hit_is_tile = false  # what an anchors-only band wants you to aim at
+	elif hit.is_empty():
 		thit = false
 		hit_surface = ""
 		hit_is_tile = false
@@ -220,18 +320,241 @@ func _fire() -> void:
 		hit_surface = surface_of(hit)
 		hit_is_tile = hit.get("collider") is TileMapLayer
 
+# The L20 anchor query. Returns the centre of the nearest knob the aim ray
+# catches within `max_t`, or Vector2.INF. Two gates, deliberately separate:
+#   geometry — the ray must pass within the knob's declared capture radius
+#   occlusion — a layer-1 line-of-sight test from the body to that centre, so a
+#               knob behind a wall is never grabbed (L44: never fire through terrain)
+func _anchor_along(dir: Vector2, max_t: float) -> Vector2:
+	if controller == null or controller.world == null:
+		return Vector2.INF
+	var knobs: Array = controller.world.anchor_knobs
+	var radii: Array = controller.world.get("anchor_r")
+	var space := get_world_2d().direct_space_state
+	var best := Vector2.INF
+	var best_t := INF
+	for i in knobs.size():
+		var c: Vector2 = knobs[i]
+		var rel := c - global_position
+		if rel.length() > MAX_LEN:
+			continue
+		var t := rel.dot(dir)                 # distance along the ray
+		if t <= 0.0 or t > max_t or t >= best_t:
+			continue
+		var capture_r: float = ANCHOR_CAPTURE_R
+		if radii != null and i < radii.size():
+			capture_r = radii[i]
+		if absf(rel.cross(dir)) > capture_r:  # perpendicular miss distance
+			continue
+		var los := PhysicsRayQueryParameters2D.create(global_position, c, 1)
+		los.exclude = [get_rid()]
+		if not space.intersect_ray(los).is_empty():
+			continue
+		best_t = t
+		best = c
+	return best
+
+# ---- the ways out of an attached grip (L14; L15 DELETED 2026-08-13) ----
+#
+# THERE IS NO REFUND, EVER. One fire per airtime, no exceptions — a crumble
+# timeout, a Storm sag failure and a slip now all simply cost you the tongue.
+# L15's "a grip that breaks on you refunds it" was measured into an infinite
+# airborne climb (8 airborne attaches over 9.55 s in Ruins; a Storm refund in
+# 0.021 s at near-max range), so the owner deleted the exception outright. Do
+# not reintroduce a `refund` parameter: has_tongue is written true in exactly
+# one place in this file, the grounded recharge in _physics_process.
+#
+# ALL THREE EXITS RUN THE SAME TEARDOWN, INCLUDING THE MANTLE. They used to
+# differ: mantle set tstate = 3 (a full retraction) while release/break set
+# tstate = 0 with the tongue still visually extended, so completing the reward
+# verb was strictly slower to refire than dropping off it — and with the L14
+# recharge interlock below keyed on tstate == 0, that asymmetry would have
+# become a real recharge delay, not just a cosmetic one. Retraction wins for
+# all three: snapping tlen to 0 teleports the visible tip, and at TONGUE_SPEED
+# 3000 the worst-case lockout is MAX_LEN/3000 = 51.3 ms (7.4 ticks), a third of
+# what it was at 1000.
+func _end_grip() -> void:
+	attached = false
+	reel_manual = false
+	tstate = 3           # the tongue snaps back from wherever it was
+
+# THE PLAYER let go. The tongue was spent when it was fired.
+func release_grip() -> void:
+	_end_grip()
+
+# THE GRIP let go of the PLAYER: the Ruins crumble timeout, the Storm sag
+# failure, and (T3) one-shot anchors, which call this from outside. Costs the
+# tongue exactly like letting go does — that is the whole of the L15 deletion.
+func break_grip() -> void:
+	_end_grip()
+	controller.add_shake(2.307692)
+	controller.play_sfx("stick")
+
+# ---- MANTLE (L12 verb 7) — §4.3.2a F4 `mantle_band`, implemented clause for clause ----
+# Returns where the frog would end up standing, or Vector2.INF if the mantle is
+# not admitted. A mantle is admitted iff, on this tick, ALL of F4 hold:
+#     |Δx| ≤ w_band                                 horizontal band
+#     Δy ∈ [−h_up, +h_down]                         vertical band
+#     |v| ≤ v_mantle_max                            you must be hanging, not flying
+#     rise(L) − row(grip cell) ≤ 3 cells            STRUCTURAL (L12) — never scaled
+#     r(body, anchor) ∈ F3's annulus                the mantle starts from a rope state
+#     destination run ≥ mantle_clear_cells wide, with 1.875 cells of headroom
+func _mantle_target() -> Vector2:
+	# "only while ATTACHED" — the verb does not exist in free air
+	if not attached:
+		return Vector2.INF
+	# |v| ≤ v_mantle_max
+	if linear_velocity.length() > MOVE.v_mantle_max:
+		return Vector2.INF
+	# r(body, anchor) ∈ F3(b)'s annulus, with tension positive (F4's domain).
+	# The inner wall is rest_len_min + l_lag: F3 says you never reach the anchor,
+	# you reach one cell short of it, and that is what hands off to this verb.
+	var r := global_position.distance_to(anchor)
+	if r < MOVE.rest_len_min + MOVE.l_lag or r > grab_len or r < rest_len:
+		return Vector2.INF
+	# Find the lip by sampling downward rays across the horizontal band. The ray's
+	# own extent IS F4's Δy test, with Δy = body − lip: the band [−h_up, +h_down]
+	# says the body may be up to h_up ABOVE the lip (you are already most of the
+	# way up) or up to h_down BELOW it (you are hanging two cells under it). In
+	# screen coordinates that puts the lip between h_down above the body and h_up
+	# below it, which is exactly the segment each ray sweeps — top down, so the
+	# TOPMOST surface in the window wins.
+	var space := get_world_2d().direct_space_state
+	var w: float = MOVE.mantle_w_band
+	var lip_pos := Vector2.INF
+	var best_dx := INF
+	for dx in [0.0, -4.0, 4.0, -8.0, 8.0, -12.0, 12.0, -w, w]:
+		var from := global_position + Vector2(dx, -MOVE.mantle_h_down)
+		var q := PhysicsRayQueryParameters2D.create(
+			from, global_position + Vector2(dx, MOVE.mantle_h_up), 1)
+		q.exclude = [get_rid()]
+		var hit := space.intersect_ray(q)
+		if hit.is_empty():
+			continue
+		if (hit["normal"] as Vector2).y > -0.7:
+			continue                       # not an UP-facing lip
+		if absf(dx) < best_dx:
+			best_dx = absf(dx)
+			lip_pos = hit["position"]
+	if lip_pos.x == INF:
+		return Vector2.INF
+	# the lip in cell terms. Every tile layer is at scale 1 and offset 0 post-T0,
+	# so world px / CELL_PX is the cell index; lip_y sits exactly on the solid
+	# cell's top edge, so flooring it gives that cell's own row.
+	var lip_col := floori(lip_pos.x / Coords.CELL_PX)
+	var lip_row := floori(lip_pos.y / Coords.CELL_PX)
+	var lip_cx := (float(lip_col) + 0.5) * Coords.CELL_PX
+	# |Δx| ≤ w_band, measured to the lip cell's own centre (the lip's frame)
+	if absf(global_position.x - lip_cx) > w:
+		return Vector2.INF
+	# rise(L) − row(grip cell) ≤ 3 cells. Rows count DOWN and rise counts UP, so
+	# the lip may sit at most mantle_max_rise_cells rows above the grip's row.
+	var grip_row := floori(anchor.y / Coords.CELL_PX)
+	if grip_row - lip_row > MOVE.mantle_max_rise_cells:
+		return Vector2.INF
+	# the destination run: mantle_clear_cells of standable surface at this lip's
+	# height, with mantle_headroom_px of clear space over all of it. Try the side
+	# away from the frog first — that is the way a mantle takes you.
+	var away := 1 if lip_cx >= global_position.x else -1
+	for s in [away, -away]:
+		var ok := true
+		for n in MOVE.mantle_clear_cells:
+			if not _run_cell_clear((float(lip_col + n * s) + 0.5) * Coords.CELL_PX, lip_pos.y):
+				ok = false
+				break
+		if ok:
+			return Vector2(lip_cx, lip_pos.y - BODY_RADIUS - 0.5)
+	return Vector2.INF
+
+# one cell of the destination run: solid underfoot at the lip plane, and
+# mantle_headroom_px of nothing above it.
+func _run_cell_clear(cx: float, lip_y: float) -> bool:
+	var space := get_world_2d().direct_space_state
+	var floor_q := PhysicsRayQueryParameters2D.create(
+		Vector2(cx, lip_y - 1.0), Vector2(cx, lip_y + 4.0), 1)
+	floor_q.exclude = [get_rid()]
+	if space.intersect_ray(floor_q).is_empty():
+		return false
+	var head_q := PhysicsRayQueryParameters2D.create(
+		Vector2(cx, lip_y - 1.0), Vector2(cx, lip_y - MOVE.mantle_headroom_px), 1)
+	head_q.exclude = [get_rid()]
+	return space.intersect_ray(head_q).is_empty()
+
+# the pull-up itself. The grip is spent successfully; the frog ends standing, and
+# standing (with the tongue fully retracted) is what recharges it.
+func _do_mantle(target: Vector2) -> void:
+	# A mantle is a TELEPORT, not a motion, and CCD does not know the difference.
+	# CCD_MODE_CAST_SHAPE sweeps the hull from the pre-mantle transform to the new
+	# one, that sweep clips the very lip being climbed, and the frog lands 8 px off
+	# its edge and slides straight back off (measured: it ends at the lip's outer
+	# corner, ungrounded). So CCD is parked across the write and re-armed two ticks
+	# later, by which time the body has a fresh previous transform to sweep from.
+	continuous_cd = RigidBody2D.CCD_MODE_DISABLED
+	_ccd_rearm = 2
+	PhysicsServer2D.body_set_state(get_rid(), PhysicsServer2D.BODY_STATE_TRANSFORM,
+		Transform2D(0.0, target))
+	PhysicsServer2D.body_set_state(get_rid(), PhysicsServer2D.BODY_STATE_LINEAR_VELOCITY,
+		Vector2.ZERO)
+	linear_velocity = Vector2.ZERO
+	_end_grip()              # same teardown as release/break — see _end_grip
+	jump_cut_armed = false
+	land_squash = 0.45
+	controller.add_shake(1.346154)
+	controller.play_sfx("hop")
+
 func _physics_process(delta: float) -> void:
 	if not active:
+		diving = false
+		gravity_scale = 1.0
 		return
+
+	if _ccd_rearm > 0:
+		_ccd_rearm -= 1
+		if _ccd_rearm == 0:
+			# re-stamp the transform as we re-arm, so the shape cast's "from" is
+			# where the frog is now and not where it was before the mantle
+			PhysicsServer2D.body_set_state(get_rid(), PhysicsServer2D.BODY_STATE_TRANSFORM,
+				global_transform)
+			continuous_cd = RigidBody2D.CCD_MODE_CAST_SHAPE   # see _do_mantle
 
 	gtime += delta
 	var band: Dictionary = Biome.band((SPAWN_Y - global_position.y) / Coords.PX_PER_M)
 
-	# tongue recharges the moment you touch ground (one tongue per airtime)
+	# THE TONGUE RECHARGES ON THE GROUND WITH NOTHING OUT (L14). The second half
+	# of that sentence is the interlock, and without it the ground-grab loophole
+	# L14 deletes was still open: `grounded and not has_tongue` alone recharges
+	# you WHILE A GRIP IS LIVE, so from any ground-adjacent verse you could fire
+	# for free off the floor, attach, be handed the tongue back on the same tick,
+	# jump into the swing still holding it and take TWO grips in one airtime.
+	# Shape chosen: DO NOT RECHARGE WHILE A SHOT IS LIVE (tstate != 0 covers
+	# extending, attached and retracting) — rather than latching the spend until a
+	# clean ground contact. It needs no new state, it is a property of the state
+	# machine that already exists, and it keeps §4.5.2's grounded pylon grab free:
+	# a fire from the floor still costs nothing, you just get the charge back when
+	# the shot is over instead of while it is still out. Every exit from a grip
+	# now ends in tstate = 3 (see _end_grip), so the charge returns a bounded
+	# MAX_LEN/TONGUE_SPEED = 51.3 ms later, identically for all of them.
 	grounded = is_grounded()
-	if grounded and not has_tongue:
+	if grounded and tstate == 0 and not has_tongue:
 		has_tongue = true
 	var ground_surface := surface_of(ground_hit) if grounded else ""
+
+	# L41 tick counters, decremented once per PHYSICS TICK. Coyote refills only
+	# on the ground and is spent by the jump itself, so it can never become the
+	# second jump L13 forbids. The buffer is armed on the press EDGE below.
+	if grounded:
+		coyote_left = MOVE.coyote_ticks
+	elif coyote_left > 0:
+		coyote_left -= 1
+	if buffer_left > 0:
+		buffer_left -= 1
+
+	# DIVE / FAST-FALL (L12 verb 4). Free air only: while attached the rope owns
+	# the trajectory, and on the ground there is nothing to fall through. The
+	# gravity raise is what makes L16's 45 m/s clamp reachable at all — natural
+	# terminal is g/k = 42.3 m/s, below the clamp.
+	diving = Input.is_action_pressed("dive") and not grounded and not attached
+	gravity_scale = MOVE.dive_gravity_scale if diving else 1.0
 
 	# CRUMBLE floors: standing on a marked tile starts its collapse (rumble = telegraph)
 	if ground_surface == "crumble":
@@ -243,11 +566,10 @@ func _physics_process(delta: float) -> void:
 	if pressed and not was_pressed and tstate == 0 and has_tongue:
 		_fire()
 	if not pressed:
-		if tstate == 2:        # let go of a grip
-			attached = false
-			tstate = 0
-		elif tstate == 1:      # cancel a shot mid-flight -> retract
-			tstate = 3
+		if tstate == 2:        # THE PLAYER let go of a grip — the tongue stays spent
+			release_grip()
+		elif tstate == 1:      # cancel a shot mid-flight -> retract. The tongue was
+			tstate = 3         # already spent at the trigger pull (L14).
 
 	was_pressed = pressed
 
@@ -256,14 +578,13 @@ func _physics_process(delta: float) -> void:
 		tlen += TONGUE_SPEED * delta
 		var tip := mouth + aim_dir * tlen   # the tip as it shoots out
 		# FLY CATCH takes priority: if the tip reaches a fly, the tongue STOPS and
-		# snaps back carrying it (a fly-catch spends your one airborne tongue).
+		# snaps back carrying it. The shot was already paid for at the trigger
+		# pull (L14), so there is nothing to charge here.
 		var kind: int = controller.catch_at(tip)
 		if kind != 0:
 			carrying = true
 			carrying_goal = (kind == 2)
 			tstate = 3
-			if kind == 1 and not grounded:
-				has_tongue = false   # eating a fly mid-air spends your one tongue this jump
 		else:
 			if thit:
 				var d := global_position.distance_to(anchor)
@@ -272,20 +593,22 @@ func _physics_process(delta: float) -> void:
 				var slips: bool = hit_surface == "nostick" or \
 					(hit_is_tile and Biome.band((SPAWN_Y - anchor.y) / Coords.PX_PER_M).get("anchors_only", false))
 				if tlen >= d and slips:
-					tstate = 3   # snap back, tongue not spent
+					# L14 prices this: a slip is a SPEND. You aimed at a surface
+					# that refuses the tongue and the shot is over. (It was a spend
+					# even before L15 died — no grip ever existed to break.)
+					tstate = 3
 					controller.add_shake(0.769231)
 					controller.play_sfx("stick")
 				elif tlen >= d:    # tip reached the target -> now it sticks
 					grab_len = d
 					rest_len = grab_len
+					reel_manual = false  # this grip starts on the automatic settle
 					attached = true
 					attach_t = 0.0       # start the Ruins crumble clock for this grip
 					tstate = 2
-					if not grounded:
-						has_tongue = false   # a SUCCESSFUL airborne grab is your one per jump
 					controller.add_shake(2.692308)
 					controller.play_sfx("stick")
-			elif tlen >= MAX_LEN:  # whiffed -> snap back
+			elif tlen >= MAX_LEN:  # whiffed -> snap back. Spent all the same (L14).
 				tstate = 3
 	elif tstate == 3:
 		tlen -= TONGUE_SPEED * delta
@@ -306,17 +629,42 @@ func _physics_process(delta: float) -> void:
 			if attach_t > CRUMBLE_TIME * 0.62:
 				controller.add_shake(0.615385)           # telegraph: it's about to give
 			if attach_t > CRUMBLE_TIME:
-				attached = false
-				tstate = 0
-				controller.add_shake(2.307692)
-				controller.play_sfx("stick")
+				# the grip gave out. It costs you the tongue AND the fall (L15 deleted):
+				# a Ruins air grab is a CRUMBLE_TIME shot clock, and building speed and
+				# launching before it expires is the verse, not a flaw.
+				break_grip()
 		# STORM gimmick — wet grips: the soaked rope keeps stretching, so a held
 		# swing slowly sags away from the anchor. Swing through fast or sink.
-		if band.get("wet_grips", false):
+		if attached and band.get("wet_grips", false):
 			grab_len += WET_SAG * delta
 			rest_len += WET_SAG * delta
-		# the tongue gently retracts toward a fraction of the grab length (pulls in "a little")
-		rest_len = move_toward(rest_len, grab_len * PULL_FACTOR, CONTRACT_SPEED * delta)
+			# ...and eventually it lets go. The failure point is MAX_LEN: the
+			# soaked rope has stretched past anything the tongue could have spanned,
+			# so it is no longer a grip. The rope failed rather than the player,
+			# and it costs the tongue all the same (L15 deleted) — a near-max Storm
+			# grab that used to refund in 0.021 s now just ends the airtime.
+			if grab_len > MAX_LEN:
+				break_grip()
+	if attached:
+		# ROPE REEL-IN / PAY-OUT (L12 verb 6). rest_len is a state variable the
+		# player drives at CONTRACT_SPEED (= §4.3.2a F3's v_reel, the same number).
+		# Bounds: rest_len_min below, so you can never reel to zero and sit inside
+		# the anchor — with F3's l_lag the body still hangs a cell short of it —
+		# and grab_len above, so CAP_STIFFEN keeps its meaning as the rope's cap.
+		# The first touch of either key takes this grip off the automatic settle
+		# for good: PULL_FACTOR is the default, not a spring the player fights.
+		var reel := 0.0
+		if Input.is_action_pressed("reel_in"):
+			reel -= 1.0
+		if Input.is_action_pressed("reel_out"):
+			reel += 1.0
+		if reel != 0.0:
+			reel_manual = true
+			rest_len = clampf(rest_len + reel * CONTRACT_SPEED * delta,
+				minf(MOVE.rest_len_min, grab_len), grab_len)
+		elif not reel_manual:
+			# the tongue gently retracts toward a fraction of the grab length (pulls in "a little")
+			rest_len = move_toward(rest_len, grab_len * PULL_FACTOR, CONTRACT_SPEED * delta)
 		# elastic pull toward the anchor (springy, with give)
 		var to_anchor := anchor - global_position
 		var dist := to_anchor.length()
@@ -346,10 +694,28 @@ func _physics_process(delta: float) -> void:
 		var accel := GROUND_ACCEL * (ICE_TRACTION if ground_surface == "ice" else 1.0)
 		linear_velocity.x = move_toward(linear_velocity.x, target, accel * delta)
 	elif ix != 0.0:
-		# Swing steering is uncapped (pump the pendulum). In FREE air, only nudge while
-		# under AIR_STRAFE_MAX so strafing can't keep building horizontal speed — swing
-		# momentum already past the cap is preserved (we never actively brake).
-		if attached or ix * linear_velocity.x < AIR_STRAFE_MAX:
+		if attached:
+			# L59(a) — AIR CONTROL WHILE ATTACHED IS TANGENTIAL. The horizontal input
+			# is PROJECTED onto the rope's tangent and the force is applied along it,
+			# so pressing WITH your motion adds energy and pressing AGAINST it removes
+			# energy. That brutality is the same formula's SIGN, not a special case,
+			# and the negative branch is deliberately NOT clamped: mistimed input must
+			# actively kill the swing. Pushing purely horizontally (what this did
+			# before) is tangential only at the bottom of the arc and fights the rope
+			# at the extremes — here the projection goes to ~0 at the extremes, so the
+			# input correctly does nothing instead of pulling against the constraint.
+			# Uncapped by design (pump the pendulum); AIR_STRAFE_MAX is free air only.
+			var rope := global_position - anchor
+			if rope.length_squared() > 0.0001:
+				# which of the two perpendiculars is picked does not matter: `along`
+				# carries the same sign flip, so tangent * along is invariant under it.
+				var tangent := rope.orthogonal().normalized()
+				var along := Vector2(ix, 0.0).dot(tangent)
+				apply_central_force(tangent * (along * AIR_NUDGE))
+		elif ix * linear_velocity.x < AIR_STRAFE_MAX:
+			# FREE AIR IS UNCHANGED: a purely horizontal nudge, applied only under
+			# AIR_STRAFE_MAX so strafing can't keep building horizontal speed —
+			# momentum already past the cap is preserved (we never actively brake).
 			apply_central_force(Vector2(ix * AIR_NUDGE, 0))
 
 	# windy zones: slow alternating gusts shove the airborne frog, so you must
@@ -357,18 +723,44 @@ func _physics_process(delta: float) -> void:
 	if band["wind"] > 0.0 and not grounded:
 		apply_central_force(Vector2(sin(gtime * 0.5) * band["wind"], 0.0))
 
-	# frog-leap whenever standing on something — allowed even with the tongue attached
-	# (jump off the ground into a swing); the tongue stays stuck.
+	# ---- JUMP: variable height, coyote, buffer, and the mantle it doubles as ----
 	var jump := Input.is_action_pressed("jump")
-	if jump and not jump_was and grounded:
-		linear_velocity.y = -JUMP_IMPULSE
-		linear_velocity.x += ix * JUMP_DIR   # directional hop when holding A/D
-		# cap the horizontal takeoff so a running jump doesn't launch too hot
-		linear_velocity.x = clampf(linear_velocity.x, -JUMP_HSPEED_MAX, JUMP_HSPEED_MAX)
-		if attached:
-			# let the rope breathe so the spring doesn't instantly yank you back down
-			rest_len = max(rest_len, global_position.distance_to(anchor))
-		controller.play_sfx("hop")
+	# arm the buffer on the press EDGE only, so holding the key does not bunny-hop
+	if jump and not jump_was:
+		buffer_left = MOVE.buffer_ticks
+	# VARIABLE JUMP (L12 verb 2): the launch was a full impulse; letting go while
+	# still rising keeps only MOVE.jump_cut of the climb. A LEVEL test, not a
+	# release edge — that way a buffered press which finally lands after the key
+	# is already up is a short hop too, instead of a free full-height jump.
+	# `not grounded` is what stops the cut firing during the ~2 ticks the ground
+	# ray still sees the floor after take-off.
+	if jump_cut_armed and not jump and not grounded and linear_velocity.y < 0.0:
+		linear_velocity.y *= MOVE.jump_cut
+		jump_cut_armed = false
+	if jump_cut_armed and linear_velocity.y >= 0.0:
+		jump_cut_armed = false     # past the apex; there is no rise left to cut
+	if buffer_left > 0:
+		var mantle_to := _mantle_target()
+		if mantle_to.x != INF and not grounded:
+			# MANTLE (L12 verb 7): hanging on the rope beside a lip, jump pulls you
+			# onto it. Only from an attached rope state — §4.3.2a F4, and never in
+			# free air, which is what keeps it from being the double jump L13 forbids.
+			_do_mantle(mantle_to)
+			buffer_left = 0
+		elif grounded or coyote_left > 0:
+			# frog-leap whenever standing on something — allowed even with the tongue
+			# attached (jump off the ground into a swing); the tongue stays stuck.
+			linear_velocity.y = -JUMP_IMPULSE
+			linear_velocity.x += ix * JUMP_DIR   # directional hop when holding A/D
+			# cap the horizontal takeoff so a running jump doesn't launch too hot
+			linear_velocity.x = clampf(linear_velocity.x, -JUMP_HSPEED_MAX, JUMP_HSPEED_MAX)
+			if attached:
+				# let the rope breathe so the spring doesn't instantly yank you back down
+				rest_len = max(rest_len, global_position.distance_to(anchor))
+			buffer_left = 0
+			coyote_left = 0        # one jump per grounding — L13, no double jump
+			jump_cut_armed = true
+			controller.play_sfx("hop")
 	jump_was = jump
 
 	# facing: player input flips L/R INSTANTLY (no easing); with no input, lead with

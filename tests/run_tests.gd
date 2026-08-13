@@ -40,6 +40,8 @@ extends SceneTree
 
 const Biome := preload("res://Biome.gd")
 const Coords := preload("res://src/contracts/Coords.gd")
+const PlayerScript := preload("res://Player.gd")   # for its frozen constants, never instanced here
+const MOVE := preload("res://tuning/move_base.tres")
 const REACH_MODEL := "res://tests/targets/reach_model.json"
 const REACH_KEYS := ["jump_rise_px", "jump_dx_px", "drop_dx_px", "tongue_max_len_px",
 	"swing_up_px", "swing_dx_px", "pull_dx_px", "pull_rise_margin_px",
@@ -84,6 +86,7 @@ func _initialize() -> void:
 func _run() -> void:
 	print("Tongue verifier — tier 1 static world, tier 2 physics sim")
 	_load_model()
+	_law_tests()
 	_static_tests()
 	tier = "tier 2"
 	await _sim_tests()
@@ -174,6 +177,45 @@ func _load_model() -> void:
 		print("   ***   jump_rise 49.23 assumes a 142 pre-px apex where the engine measures 129.44 pre = 49.79 post.")
 		print("   *** Known model gaps beyond the constants: no line-of-sight test (an edge may pass through")
 		print("   ***   solid rock), and *Back layers are excluded though 2,208 of their cells are standable (D9).")
+
+# ------------------------------------------------------- moveset laws (tier 1)
+# CONSTANTS ONLY — no world, no physics. These are the two arithmetic laws the
+# rest of the moveset is authored against, and both were violated by shipped
+# numbers rather than by code.
+func _law_tests() -> void:
+	_section("moveset laws (L45 / L59)")
+	var S: float = PlayerScript.TONGUE_SPEED
+	var max_len: float = PlayerScript.MAX_LEN
+
+	# L45's tongue-speed law. The tongue and the fall are in a RACE: the anchor's
+	# distance is recomputed every frame, so with tongue speed S and fall speed V,
+	#     S <  V : attach needs cos(theta) >= sqrt(1 - S^2/V^2); the grab cone
+	#              collapses to a wedge around straight-down and R_perp is undefined
+	#     S >  V : R_perp(V) = MAX_LEN * sqrt(1 - V^2/S^2)
+	# and L45 requires R_perp(V_dive) >= 0.80 * MAX_LEN. Checked at BOTH terminal
+	# velocities because the dive corner passing does not imply the normal one: it
+	# is the binding constraint, but the shipped S = 1000 failed both (S < V at
+	# 1200 AND 1800, i.e. L19's recovery grabs could not physically fire).
+	for V: float in [MOVE.v_term, MOVE.v_term_dive]:
+		var frac := 1.0 - (V * V) / (S * S)
+		if frac <= 0.0:
+			_ok(false, "L45: TONGUE_SPEED %.0f < fall speed %.0f — grab cone collapses to %.1f deg off straight-down, R_perp undefined"
+				% [S, V, rad_to_deg(acos(sqrt(1.0 - (S * S) / (V * V))))])
+			continue
+		var r_perp := sqrt(frac)
+		_ok(r_perp >= 0.80,
+			"L45: R_perp(%.0f px/s) = %.6f x MAX_LEN >= 0.80 (S = %.0f, reach %.2f px)"
+			% [V, r_perp, S, r_perp * max_len])
+	_ok(S >= 3000.0, "L45: TONGUE_SPEED %.0f >= 3000 px/s (the law's exact floor at V_dive 1800)" % S)
+
+	# L59(b) is a SWEEP, not a value, so the only invariant that can be asserted
+	# here is that the knob is honest: Godot COMBINEs the body damp with the space
+	# default, so an effective k below the space default is unreachable from
+	# Player.gd alone and would silently read high.
+	var space_damp := float(ProjectSettings.get_setting("physics/2d/default_linear_damp"))
+	_ok(MOVE.damp_effective >= space_damp,
+		"L59(b): MOVE.damp_effective %.3f is reachable (>= the %.3f space default it COMBINEs with)"
+		% [MOVE.damp_effective, space_damp])
 
 # ---------------------------------------------------------------- tier 1
 func _static_tests() -> void:
@@ -598,27 +640,45 @@ func _sim_tests() -> void:
 	var settled := await _wait_grounded(player)
 	_ok(settled, "frog settles on the ground")
 
-	# jump apex, POST-rescale: the measured PRE apex is 129.442253 px = 3.111593
-	# cells, and the rescale is a spatial similarity, so POST is the same 3.111593
-	# cells = 49.785482 px. From open ground: the spawn column sits under a low
-	# platform ceiling, so jump from clear sky instead.
-	_teleport(player, Vector2(-134.615385, -7.692308))
+	# ---- VARIABLE JUMP (L12 verb 2): BOTH apexes, because there are now two ----
+	# This assertion used to press jump, wait two physics ticks and release, then
+	# compare the result against the FULL-HOLD baseline. Post-T1 that measures a
+	# TAP: the release lands while vy < 0, so MOVE.jump_cut fires and the frog
+	# keeps 60 % of its climb. The assertion was stale, not the code — it passed
+	# only because the 46.15-67.31 px window was wide enough to swallow the error.
+	# Both ends of the variable jump are covered here now.
+	#
+	# The jump-clear-sky lane: the spawn column sits under a low platform ceiling.
+	var lane := Vector2(-134.615385, -7.692308)
+
+	# FULL HOLD — jump held through the whole ascent, so the cut never fires and
+	# this is bit-for-bit the pre-T1 jump. POST-rescale, the measured PRE apex is
+	# 129.442253 px = 3.111593 cells, and the rescale is a spatial similarity, so
+	# POST is the same 3.111593 cells = 49.785482 px.
+	_teleport(player, lane)
 	await _wait_grounded(player)
-	var y0 := player.global_position.y
-	Input.action_press("jump")
-	await physics_frame
-	await physics_frame
-	Input.action_release("jump")
-	var apex := y0
-	for i in 90:
-		await physics_frame
-		apex = minf(apex, player.global_position.y)
-		if player.linear_velocity.y > 0.0 and player.is_grounded():
-			break
-	var rise := y0 - apex
+	var rise := await _jump_rise(player, 1 << 30)
 	_ok(rise > 46.153846 and rise < 67.307692,
-		"jump apex %.2fpx = %.3f cells (expected 46.15-67.31 px, measured baseline 49.785)"
+		"full-hold jump apex %.2fpx = %.3f cells (expected 46.15-67.31 px, measured baseline 49.785)"
 		% [rise, rise / Coords.CELL_PX])
+
+	# TAP — the same 2-tick press the old assertion was accidentally measuring,
+	# now asserted as its own quantity. The BOUNDS ARE DERIVED FROM jump_cut, not
+	# fitted: apex goes very nearly as the square of the launch speed, so cutting
+	# vy to `jump_cut` predicts jump_cut^2 of the full apex. The real ratio sits
+	# ABOVE that floor because the ~2 ticks of climb before the cut are not cut,
+	# and the window is loose enough to survive that without admitting either
+	# failure mode it exists to catch: no cut at all reads ~1.0, and a cut that
+	# zeroed vy would read ~0.06.
+	var cut: float = MOVE.jump_cut
+	_teleport(player, lane)
+	await _wait_grounded(player)
+	var tap := await _jump_rise(player, 2)
+	var ratio := tap / rise if rise > 0.0 else 0.0
+	_ok(tap < rise, "a tapped jump is shorter than a held one (%.2f px vs %.2f px)" % [tap, rise])
+	_ok(ratio > cut * cut * 0.8 and ratio < cut * cut * 1.5,
+		"tap apex %.2fpx = %.3f cells, %.3f of the full apex (jump_cut %.2f predicts >= %.3f)"
+		% [tap, tap / Coords.CELL_PX, ratio, cut, cut * cut])
 
 	# ice traction: horizontal speed decays far slower on ice than on brick
 	var decay_brick := await _decay_test(player, Vector2(0, -30.769231))
@@ -676,6 +736,29 @@ func _sim_tests() -> void:
 		landed = landed and player.global_position.distance_to(wp) < 153.846154
 		_ok(landed, "warp %d lands on a floor near its point" % (wi + 1))
 	main.free()
+
+# one jump from a settled stance, holding `hold_ticks` PHYSICS TICKS before
+# release, returning the rise in px. hold_ticks huge = a full hold, which never
+# satisfies Player.gd's jump-cut level test (`not jump`) and so is the uncut
+# jump; hold_ticks = 2 releases while vy < 0 and takes the cut. The key is always
+# released before returning so the press cannot leak into the next test, and
+# holding it across the landing cannot bunny-hop because the buffer is armed on
+# the press EDGE only.
+func _jump_rise(player: RigidBody2D, hold_ticks: int) -> float:
+	var y0 := player.global_position.y
+	Input.action_press("jump")
+	var apex := y0
+	var held := 0
+	for i in 200:
+		await physics_frame
+		held += 1
+		if held >= hold_ticks:
+			Input.action_release("jump")
+		apex = minf(apex, player.global_position.y)
+		if player.linear_velocity.y > 0.0 and player.is_grounded():
+			break
+	Input.action_release("jump")
+	return y0 - apex
 
 # teleport, settle, set vx to the post-rescale probe speed (200 pre px/s x 5/13)
 # with no input, then measure the speed lost over 0.4 s. The window is 58 ticks

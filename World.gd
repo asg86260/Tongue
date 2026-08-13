@@ -30,6 +30,7 @@ const INTERIOR_COL := [
 var level_spawn := Vector2(0, -15)
 var goal_pos := Vector2.ZERO
 var anchor_knobs: Array = []
+var anchor_r: Array[float] = []   # index-aligned with anchor_knobs: each knob's capture radius
 var warp_points: Array[Vector2] = []
 var flies: Array = []
 var fly_total := 0
@@ -69,6 +70,7 @@ func _ready() -> void:
 	level_spawn = (m.get_node("Spawn") as Node2D).position
 	goal_pos = (m.get_node("Goal") as Node2D).position
 	anchor_knobs.clear()
+	anchor_r.clear()
 	warp_points.clear()
 	flies.clear()
 	for a in m.get_node("Anchors").get_children():
@@ -192,11 +194,23 @@ func _physics_process(delta: float) -> void:
 			(r["layer"] as TileMapLayer).set_cell(r["cell"], r["src"], r["atlas"], r["alt"])
 			_respawns.remove_at(i)
 
-# grapple knob: a small circular StaticBody the tongue can stick to
+# grapple knob: a small circular body the tongue can stick to.
+#
+# L20 — KNOBS LEAVE COLLISION LAYER 1. On layer 1 all 70 of them were invisible
+# bumpers: they deflected falls, they were standable, and standing on one made
+# Player.is_grounded()'s layer-1 ray fire, which handed out a free tongue in the
+# anchors-only biome. Off layer 1 the frog's mask-1 body passes straight through
+# them and the ground ray cannot see them. The cost is that Player._fire's
+# layer-1 raycast cannot see them either, which is why `anchor_r` exists and
+# Player._anchor_along queries them explicitly.
+const ANCHOR_LAYER := 1 << 2   # bit 3 ("anchors"). NOT layer 1 (that is terrain),
+                               # NOT layer 2 (that is the player body).
+
 func _make_anchor(pos: Vector2, r: float) -> void:
 	var sb := StaticBody2D.new()
 	sb.position = pos
-	sb.collision_layer = 1
+	sb.collision_layer = ANCHOR_LAYER
+	sb.collision_mask = 0          # a marker, not a collider: it pushes nothing
 	var cs := CollisionShape2D.new()
 	var shape := CircleShape2D.new()
 	shape.radius = r
@@ -204,3 +218,4 @@ func _make_anchor(pos: Vector2, r: float) -> void:
 	sb.add_child(cs)
 	add_child(sb)
 	anchor_knobs.append(pos)
+	anchor_r.append(r)
