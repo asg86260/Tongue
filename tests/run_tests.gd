@@ -116,8 +116,16 @@ func _summary() -> void:
 	print("  %d checks, %d %s   (tier 1 static %d, tier 2 sim %d)"
 		% [checks, fails.size(), "failure" if fails.size() == 1 else "failures", t1, t2])
 	if fails.is_empty():
-		print("  PASS — with the standing caveat: reach model provenance is '%s'." % model_status)
-		print("         A connected graph under guessed constants is not proof of a climbable tower.")
+		# The caveat is CONDITIONAL on provenance. It existed because the reach
+		# constants were hand-guessed (wrong by up to 91%), which made a connected
+		# graph meaningless. They are measured now, so printing the warning anyway
+		# would train the reader to ignore it -- and it must come straight back if
+		# anyone reverts the model to placeholders.
+		if model_status == "measured":
+			print("  PASS — reach model provenance is 'measured'.")
+		else:
+			print("  PASS — with the standing caveat: reach model provenance is '%s'." % model_status)
+			print("         A connected graph under guessed constants is not proof of a climbable tower.")
 	else:
 		print("  FAIL")
 		for f in fails:
