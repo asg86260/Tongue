@@ -2,105 +2,150 @@
 	"schema_version": 1,
 	"_readme": [
 		"Constants for the tier-1 reachability graph in tests/run_tests.gd.",
-		"EVERY VALUE IN THIS FILE IS AN UNVERIFIED HAND-GUESSED PLACEHOLDER.",
-		"A reachability model built on guessed constants proves nothing: a PASS only",
-		"says 'connected under an unverified model', it does NOT say the tower is",
-		"climbable. Only a FAIL is evidence, and only because the placeholders are",
-		"optimistic relative to the measured physics.",
-		"T0 (2026-08-11) multiplied every value by 5/13 with the rest of the",
-		"coordinate system. CONVERTING A GUESS DOES NOT MEASURE IT: provenance.status",
-		"stays 'unverified_placeholder' and the graph is exactly as true as it was.",
-		"RELEASE_PLAN.md L32 / 7.1 record two of these as already known-wrong:",
-		"jump_dx_px (103.846154 post px) is ~40.6% high -- the measured flat-to-flat",
-		"gap is 4.639423 cells = 74.23 post px -- and jump_rise_px (49.230769 post px)",
-		"came from an analytic 142 pre-px apex where the engine measures 129.442253",
-		"pre px = 49.785482 post px. The rest have never been measured at all.",
-		"T0 replaces these with engine measurements written to",
-		"tests/targets/physics_constants.json (RELEASE_PLAN 7.0.3); at that point",
-		"provenance.status becomes 'measured', provenance.source names the M-metric",
-		"per key, and run_tests.gd stops printing the UNVERIFIED banner.",
-		"Do not 'fix' a failing reachability run by editing a number in here."
+		"NO VALUE IN THIS FILE IS A HAND GUESS ANY MORE.",
+		"Every constant now traces to either an engine measurement in",
+		"tests/targets/moveset.json (provenance 'measured', git_sha 99bba3f,",
+		"harness tools/measure_baseline.gd --t1 booting the real Main.tscn at",
+		"144 Hz), or to a shipping constant in the game's own source. Each key",
+		"records WHICH, in `status`, `from` and `derivation`.",
+		"WHAT THAT DOES AND DOES NOT BUY. It removes the old caveat that the",
+		"CONSTANTS were guesses: a PASS is no longer a pass 'under numbers nobody",
+		"measured'. It does NOT make the reachability graph a proof of a climbable",
+		"tower, because the MODEL SHAPE is still an approximation of the moveset —",
+		"see `model_gaps` below, which names every place the edge functions in",
+		"run_tests.gd are looser or blunter than the measured envelope. Read a PASS",
+		"as 'connected under a measured but simplified model'. A FAIL is still the",
+		"stronger signal, and is now much stronger than it was: the numbers it",
+		"fails against are real.",
+		"THE ROPE WENT RIGID (L61) AND THE REEL WAS CUT (L62). The moveset is six",
+		"verbs: run, variable jump, air strafe, dive/fast-fall, tongue fire+attach,",
+		"mantle. The `pull_*` keys below are named for a verb that no longer",
+		"exists; what run_tests.gd's `_pull_miss` edge really models today is",
+		"GRAB-AND-MANTLE (fire at terrain above, then mantle onto the lip), and the",
+		"constants are re-derived on that basis.",
+		"Do not 'fix' a failing reachability run by editing a number in here.",
+		"Re-measure instead:",
+		"  Godot_v4.7-stable_win64.exe --headless --path <repo> \\",
+		"      --script res://tools/measure_baseline.gd -- --t1",
+		"and re-copy from tests/targets/moveset.json, which is the source of record."
 	],
 	"provenance": {
-		"status": "unverified_placeholder",
-		"authored": "hand-guessed in tests/run_tests.gd before 2026-07-02, lifted verbatim into this file 2026-08-11, rescaled x 5/13 by T0 the same day (a unit change, not a measurement)",
-		"measured_at": null,
-		"git_sha": null,
-		"engine_version": null,
-		"superseded_by": "tests/targets/physics_constants.json",
-		"blocks": "any claim that the tower is climbable"
+		"status": "measured",
+		"authored": "hand-guessed in tests/run_tests.gd before 2026-07-02, lifted into this file 2026-08-11, rescaled x 5/13 by T0 the same day; REPLACED 2026-08-14 with measured values from tests/targets/moveset.json",
+		"measured_at": "2026-08-14 13:50:29",
+		"git_sha": "99bba3f4b685d6c9b7f61ede82f563e8232232e6",
+		"engine_version": "4.7-stable (official)",
+		"tps": 144,
+		"source_of_record": "tests/targets/moveset.json (measurements + constants + envelope_*)",
+		"harness": "tools/measure_baseline.gd --t1, booting res://Main.tscn",
+		"blocks": "nothing — but see `model_gaps`: the constants are measured, the graph's edge SHAPES are still approximations",
+		"key_status_counts": {
+			"measured": 6,
+			"derived_from_measured": 2,
+			"authored_shipping_constant": 2
+		}
 	},
 	"units": "post-rescale world pixels, positive y is down as in Godot; 40 px = 1 m, 16 px = 1 cell",
 	"constants": {
 		"jump_rise_px": {
-			"value": 49.230769,
-			"status": "unverified_placeholder",
-			"was": "run_tests.gd JUMP_RISE; 128.0 pre-rescale px",
-			"note": "max jumpable rise. Comment claimed 'apex ~142px' (analytic); engine measures 129.442253 pre px = 49.785482 post px.",
-			"measure_with": "physics_constants.apex_px / jmax_cells[0]"
+			"value": 49.785460,
+			"status": "measured",
+			"from": "moveset.json constants.apex_px (measurements.jump_full_hold)",
+			"note": "max jumpable rise = the FULL-HOLD jump apex, 3.111591 cells. Nothing can be landed on higher than the apex of the arc that reaches it. Was 49.230769, an analytic 142 pre-px apex; the engine measures 129.442253 pre px.",
+			"was": 49.230769
 		},
 		"jump_dx_px": {
-			"value": 103.846154,
-			"status": "unverified_placeholder",
-			"was": "run_tests.gd JUMP_DX; 270.0 pre-rescale px",
-			"note": "max horizontal reach of a directed hop. KNOWN WRONG: ~40.6% high, the measured rise-0 gap is 4.639423 cells = 74.23 post px (L32).",
-			"measure_with": "physics_constants.jmax_cells[rise] * cell_px"
+			"value": 76.384615,
+			"status": "measured",
+			"from": "moveset.json constants.jmax_cells[0] x cell_px (measurements.gap_by_rise)",
+			"note": "max flat-to-flat gap, 4.774038 cells, edge to edge, full hold, no air steering. The old 103.846154 was the single worst number in the project — 35.9% high against this measurement. Air-strafe held reads 77.384615 px (jmax_steered_cells 4.836538) and is the player's headroom, not the model's, so the unsteered number ships.",
+			"was": 103.846154,
+			"rise_dependent_truth": "jump_dx_px_by_rise_cells below. run_tests.gd's _jump_miss takes max(rise/jump_rise, dx/jump_dx) with a rise-INDEPENDENT dx, which over-credits the corner: at rise 3 cells the measured gap is only 49.384615 px, not 76.384615."
+		},
+		"jump_dx_px_by_rise_cells": {
+			"value": [76.384615, 70.384615, 62.384615, 49.384615],
+			"status": "measured",
+			"from": "moveset.json constants.jmax_cells x cell_px (measurements.gap_by_rise)",
+			"note": "NOT READ BY run_tests.gd TODAY — published here so the tests owner can replace the rise-independent jump_dx_px with the real table. Index = rise in whole cells (0,1,2,3); rise 4 cells has no crossing at any gap. Same fixture, full hold, no steering.",
+			"consumer": "none yet; see model_gaps.jump_dx_is_rise_independent"
 		},
 		"drop_dx_px": {
-			"value": 126.923077,
-			"status": "unverified_placeholder",
-			"was": "run_tests.gd DROP_DX; 330.0 pre-rescale px",
-			"note": "how far a fall can be steered sideways. Never measured; also ignores fall height, which really sets it.",
-			"measure_with": "physics_constants.a_lat_m_s2 / v_lat_m_s / t_ramp_s integrated over the drop"
+			"value": 54.437500,
+			"status": "measured",
+			"from": "moveset.json measurements.dive_lateral_authority.by_time[t_s = 1.0].x_normal_px",
+			"note": "how far a fall can be steered sideways, measured as ONE SECOND of falling with move held from lateral rest. NOT REALLY A CONSTANT: the measured law is affine in time, x(t) = 73.446777*t - 18.961914 px (max fit error 0.041 px past t = 1 s), so any scalar is right for exactly one drop. One second is the shortest drop the model should credit, which makes this key CONSERVATIVE for tall drops and honest for short ones. Diving does not change x(t) at all (AIR_NUDGE and AIR_STRAFE_MAX are untouched by the dive); it changes the exchange rate PER METRE FALLEN, 0.0853 m/m normal vs 0.0480 m/m diving.",
+			"was": 126.923077
 		},
 		"tongue_max_len_px": {
 			"value": 153.846154,
-			"status": "authored",
-			"was": "run_tests.gd TONGUE; 400.0 pre-rescale px",
-			"note": "mirrors Player.gd MAX_LEN. The one value here that is not a guess -- but it is a DUPLICATE of a shipping constant and drifts silently if Player.gd changes.",
-			"measure_with": "physics_constants.max_len_m * px_per_m"
+			"status": "authored_shipping_constant",
+			"from": "Player.gd MAX_LEN, confirmed by moveset.json constants.max_len_px",
+			"note": "never a guess — but still a DUPLICATE of a shipping constant, so it drifts silently if Player.gd changes. The measurement agrees to the digit.",
+			"was": 153.846154
 		},
 		"swing_up_px": {
-			"value": 61.538462,
-			"status": "unverified_placeholder",
-			"was": "run_tests.gd SWING_UP; 160.0 pre-rescale px",
-			"note": "how far above a knob a swing release can land you.",
-			"measure_with": "physics_constants.swing_apex_px"
+			"value": 23.989594,
+			"status": "measured",
+			"from": "moveset.json envelope_tongue.params.pumped.max_height_gain_above_anchor_px (measurements.swing_envelope_pumped)",
+			"note": "MEASURED FOR THE FIRST TIME, on L61's rigid rope: 1.499350 cells above the ANCHOR, the best release apex over the pumped sweep (7.21-cell rope, six half-swings). The old 61.538462 guess is 156.5% high and described the deleted spring. FROM REST YOU NEVER GET ABOVE THE ANCHOR AT ALL — the from-rest sweep's best is -0.704231 cells — so this value already assumes the player pumps the swing.",
+			"was": 61.538462
 		},
 		"swing_dx_px": {
-			"value": 130.769231,
-			"status": "unverified_placeholder",
-			"was": "run_tests.gd SWING_DX; 340.0 pre-rescale px",
-			"note": "lateral landing envelope from a knob.",
-			"measure_with": "physics_constants.pendulum_period_s + v_pump_term_px_s"
+			"value": 173.060697,
+			"status": "measured",
+			"from": "moveset.json envelope_tongue.params.pumped.max_carry_from_anchor_px (measurements.swing_envelope_pumped)",
+			"note": "MEASURED FOR THE FIRST TIME: 10.816294 cells, max |x - anchor.x| over a 2 s free flight from the best releases of a pumped swing. The old guess was 24.4% LOW. Sampled maximum over 4 ropes x 6 half-swings, not exhaustive (M19's witness table is still not run).",
+			"was": 130.769231
 		},
 		"pull_dx_px": {
-			"value": 96.153846,
-			"status": "unverified_placeholder",
-			"was": "run_tests.gd, inline literal 250.0 pre-rescale px in _pull_reach",
-			"note": "lateral offset still allowed for a straight-up tongue pull. Was hidden inside a function, not even in the constants block.",
-			"measure_with": "physics_constants.r_attach_mm / aim_assist_deg"
+			"value": 45.878602,
+			"status": "derived_from_measured",
+			"from": "moveset.json constants.max_len_px and constants.body_radius_px",
+			"derivation": "sqrt(max_len_px^2 - (max_len_px - body_radius_px)^2) = sqrt(153.846154^2 - 146.846154^2). run_tests.gd's _pull_miss admits the RECTANGLE max(rise/(tongue - pull_rise_margin), dx/pull_dx) <= 1; choosing pull_dx as the rectangle INSCRIBED in the rope's reach circle of radius max_len_px makes every admitted pull physically within the tongue's reach, corner included. T1 did not measure this key directly (M18 has not run), so it is a geometric bound on measured lengths, not a fitted envelope.",
+			"note": "The verb this key was named for was CUT: L62 deleted the reel, so there is no 'pull straight up'. What the edge really models now is fire-at-terrain-above then MANTLE, and the mantle's own dx band is only +/-15 px around the anchor column (moveset.json envelope_mantle.params.w_band_px), so this 45.88 px rectangle is still the LOOSER of the two constraints and the key stays optimistic in dx.",
+			"was": 96.153846
 		},
 		"pull_rise_margin_px": {
-			"value": 23.076923,
-			"status": "unverified_placeholder",
-			"was": "run_tests.gd, inline literal 60.0 pre-rescale px in _pull_reach",
-			"note": "slack subtracted from tongue length before a pull counts (rope sag + body radius).",
-			"measure_with": "physics_constants.l_sag_px + body_radius_px"
+			"value": 7.0,
+			"status": "measured",
+			"from": "moveset.json constants.body_radius_px",
+			"note": "slack subtracted from tongue length before a pull counts. The guess was 'rope sag + body radius' and was very nearly right AGAINST THE SPRING. L61 DELETED THE SAG — an inextensible rope hangs at exactly grab_len — so only the body radius is left. The old 23.076923 is 3.3x the real margin.",
+			"was": 23.076923
 		},
 		"swing_grab_slack_px": {
-			"value": 46.153846,
-			"status": "unverified_placeholder",
-			"was": "run_tests.gd, inline literal 120.0 pre-rescale px in _swing_reach",
-			"note": "extra grab range credited to a mid-air knob grab after a hop.",
-			"measure_with": "physics_constants.apex_px at the grab tick"
+			"value": 49.785460,
+			"status": "derived_from_measured",
+			"from": "moveset.json constants.apex_px (measurements.jump_full_hold)",
+			"derivation": "the extra grab range credited to a mid-air knob grab is exactly the height a hop puts under you before the tongue is fired, i.e. the measured full-hold jump apex.",
+			"note": "T1 did not measure this key directly (it needs M19's pendulum witness table). The old file's own `measure_with` field already named apex_px, and the guess (46.153846) happens to land within 7.9% of it. RESIDUAL OPTIMISM: run_tests.gd adds the slack to the grab RADIUS, so it is credited in every direction, while a jump only buys it vertically.",
+			"was": 46.153846
 		},
 		"goal_capture_px": {
-			"value": 100.0,
-			"status": "unverified_placeholder",
-			"was": "run_tests.gd, inline literal 260.0 pre-rescale px at the goal test",
-			"note": "how close a reached platform run must be for the goal to count as taken. 260 x 5/13 = 100.0 exactly.",
-			"measure_with": "the goal fly's real catch radius in Game.gd"
+			"value": 153.846154,
+			"status": "authored_shipping_constant",
+			"from": "Player.gd MAX_LEN (= moveset.json constants.max_len_px); Game.gd GOAL_CATCH_R = 13.846154 deliberately NOT added",
+			"note": "how close a reached platform run must be for the goal to count as taken. The goal is TONGUED, not touched: standing on a run at distance d, you win iff the tip gets within GOAL_CATCH_R of the fly, i.e. d <= max_len_px + 13.846154 = 167.692308. Shipping the bare tongue length instead leaves the fly's catch radius as the model's entire safety margin, and also absorbs the fact that the run point is not the frog's mouth. The old 100.0 was 260 pre-scale px x 5/13 — an arbitrary number that happened to be tighter.",
+			"was": 100.0
 		}
+	},
+	"model_gaps": {
+		"_note": "The constants are measured; these are the places the GRAPH's edge shapes in tests/run_tests.gd are still approximations. They are why a PASS is not a proof. Fixing any of them is a change to run_tests.gd, which this file does not own.",
+		"jump_dx_is_rise_independent": "_jump_miss takes max(rise/jump_rise, dx/jump_dx), so it credits the full flat gap (76.384615 px) at every rise up to the apex. Measured, the gap shrinks to 70.384615 / 62.384615 / 49.384615 px at rises of 1 / 2 / 3 cells. Fix: interpolate jump_dx_px_by_rise_cells.",
+		"drop_dx_ignores_fall_height": "a drop edge gets one scalar (54.4375 px = 1 s of steering) no matter how far it falls. The measured law is x(t) = 73.446777*t - 18.961914 px; a 4 s drop steers 274.73 px. Conservative today, but wrong in both directions for the wrong reasons.",
+		"no_line_of_sight_test": "an edge may pass straight through solid rock. Unchanged by this file.",
+		"back_layers_excluded": "the *Back layers are not scanned for platform runs though 2,208 of their cells are standable (D9).",
+		"swing_edge_ignores_the_pump": "swing_up_px is the PUMPED number: it assumes the player wins several half-swings on the rope. From rest a swing never gets above its anchor at all (best -0.704231 cells). The graph does not model how many half-swings a knob affords, or whether the arc is clear of terrain.",
+		"mantle_not_modelled": "the mantle has a measured envelope (rope taut within +/-12.5 px of grab_len, lip rise -2..+3 cells, a +/-15 px dx band, |v| <= 120 px/s, destination run >= 2 cells, 31 px of headroom) and the graph models none of it — the pull edge stands in for it with a much looser rectangle.",
+		"one_fire_per_airtime_not_modelled": "L14/L15, measured in moveset.json measurements.tongue_economy: a fire is spent on FIRE, hit or miss, with no refund. The graph lets an edge use the tongue without ever asking whether the frog still has one."
+	},
+	"run_tests_caveat_text": {
+		"_note": "tests/run_tests.gd is owned by another track. Its banner and its two NOTE lines describe THIS file as guessed, which is no longer true. Precise report — do not edit run_tests.gd from here:",
+		"stale": [
+			"lines 14-34 (header comment): 'those numbers are TODAY hand-guessed placeholders, not measurements' and the L32 jump_dx/jump_rise paragraph",
+			"line 120: 'A connected graph under guessed constants is not proof of a climbable tower.'",
+			"line 481: 'NOTE: connected under an UNVERIFIED model (provenance %s)' — printed unconditionally, even when provenance reads 'measured'",
+			"lines 176-177: the *** UNVERIFIED lines quoting the old jump_dx 103.85 / jump_rise 49.23 numbers (these are already gated on provenance != 'measured', so they stop printing on their own)"
+		],
+		"suggested": "keep the caveat, change what it is a caveat ABOUT: 'connected under a MEASURED but SIMPLIFIED model — the constants are engine measurements (moveset.json, git_sha 99bba3f); the edge shapes are still approximations (see reach_model.json model_gaps).' No assertion changes."
 	}
 }

@@ -1,5 +1,67 @@
-SUPERSEDED MEASUREMENT RECORD — the T1 moveset freeze as it stood BEFORE L59.
-Kept verbatim, never regenerated, never read by any test or tool.
+SUPERSEDED MEASUREMENT RECORDS — kept verbatim, never regenerated, never read by
+any test or tool. Two generations of the T1 moveset freeze live here.
+
+
+================================================================================
+GENERATION 2 — the SPRING-ERA freeze, superseded by L61 / L62
+================================================================================
+
+  moveset_contract_pre_L61.json   was tests/targets/moveset.json
+  moveset_raw_pre_L61.json        was build/measured/moveset.json
+  MOVESET_pre_L61.md              was docs/MOVESET.md
+
+Measured 2026-08-13 14:25:21 at git_sha 18e080971f4b0e1573085220f0d6161162364719,
+against an ELASTIC tongue: SPRING_K / DAMP / PULL_FACTOR / CAP_STIFFEN, with
+CONTRACT_SPEED driving a rest_len the player could reel in and pay out, at an
+effective isotropic damping k = 0.12 s^-1 (body 0.02 COMBINE space 0.10).
+
+TWO THINGS MOVED BETWEEN THIS GENERATION AND THE LIVE ONE, AND THEY ARE SEPARATE.
+  * c3de587 (L61/L62) replaced the spring with a rigid rope and cut the reel.
+  * 99bba3f re-swept damp_effective 0.12 -> 0.25 BECAUSE of that: 0.12 had been
+    chosen low to help a pump beat a stretchy rope's losses, and a rigid
+    constraint does no work, so this key became the only thing bleeding a swing.
+Damping is isotropic, so the second change also re-timed the apex, the airtime,
+the fall curve and the lateral authority. A free-air row that differs from this
+generation is the DAMPING; a rope row that differs is the ROPE.
+
+WHY THEY ARE HERE. Commit c3de587 (L61/L62) replaced the spring with a RIGID,
+inextensible rope — a position + velocity constraint in Player._integrate_forces
+— and CUT reeling outright. The moveset went from seven verbs to six.
+
+WHAT THAT DOES TO THE NUMBERS, PRECISELY. It is not a re-timing, the way L59(b)
+was. These keys are not stale measurements of a quantity that moved; they are
+measurements of MECHANISMS THAT NO LONGER EXIST, and there is nothing in the
+current game for them to be measurements OF:
+
+    reel_range_px      97.770462     no reel: there is no length to drive
+    v_reel_px_s        92.307692     Player.CONTRACT_SPEED is deleted
+    l_lag_px           15.698761     the spring's lag while reeling under load
+    l_sag_px            7.688019     the g/K hang; a rigid rope hangs at grab_len
+    t_ring_s            0.472448     no stiffness, so no radial mode to ring down
+    omega_r_rad_s       7.396369     was sqrt(SPRING_K/m)
+    zeta_r              0.286172     was DAMP/(2*sqrt(SPRING_K*m))
+    envelope_tongue.form  rope_radial            -> rope_rigid
+    verbs                 7, incl. rope_reel_in_pay_out -> 6
+
+They are DELETED from the live contract rather than carried forward as nulls: a
+null reads as "this measurement failed", and none of these failed.
+
+The free-air numbers (jump apex, airtime, the gap table, the fall curve, lateral
+authority) are NOT rope quantities and were expected to reproduce; the live
+document's section 15 carries the measured delta rather than the expectation.
+
+Also superseded by this generation, and NOT to be read from the file above:
+  * tools/measure_baseline.gd's M7 "shortening pendulum" apparatus, which
+    re-pinned rest_len every tick to fake a fixed-length pendulum out of a
+    reeling one. A rigid rope has one length; the apparatus was deleted.
+  * M17's reel sweep and its two-branch (SPRING_K vs SPRING_K*CAP_STIFFEN)
+    radial mode. M17 is now the SWING ENVELOPE: from a grab at rope length L,
+    what is reachable on release, in the anchor's frame, in cells.
+
+
+================================================================================
+GENERATION 1 — the pre-L59 freeze, superseded by the damping change
+================================================================================
 
   moveset_contract_pre_L59.json   was tests/targets/moveset.json
   moveset_raw_pre_L59.json        was build/measured/moveset.json
@@ -13,10 +75,12 @@ that every measurement predating that change is invalid. Damping is isotropic, s
 the apex, the airtime, the fall curve and the lateral authority all re-time
 TOGETHER — none of these numbers can be scaled into the new build, only re-taken.
 
-THEY ARE SUPERSEDED, NOT VIOLATED. Every figure in these three files was a correct
+
+================================================================================
+
+THEY ARE SUPERSEDED, NOT VIOLATED. Every figure in these files was a correct
 measurement of a build that no longer exists, and they are the evidence of what
-the game was. The live pair (tests/targets/moveset.json + docs/MOVESET.md) carries
-the delta table against them in its section 15.
+the game was.
 
 Re-take, do not edit:
   Godot_v4.7-stable_win64.exe --headless --path <repo> \

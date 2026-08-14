@@ -77,6 +77,28 @@ extends SceneTree
 #     shape by class, hull and measured half-extents, and `shape_radius_px` is
 #     null whenever the shape is not a circle.
 #
+# WHAT L61/L62 DID TO THIS HARNESS, STATED PLAINLY. The tongue was an elastic
+# spring (SPRING_K / DAMP / PULL_FACTOR / CAP_STIFFEN) whose rest length the
+# player could reel (CONTRACT_SPEED). L61 replaced it with a RIGID, inextensible
+# rope — a position + velocity constraint in Player._integrate_forces — and L62
+# cut reeling. Those five constants no longer exist, so every reference to them
+# was an "Invalid get index" and THE HARNESS COULD NOT BOOT AT ALL. Three things
+# changed here, and all three are deletions rather than ports:
+#   * _swing() lost its `hold_len` parameter and M7 lost its two regimes. The old
+#     probe re-pinned rest_len every tick to fake a fixed-length pendulum out of a
+#     reeling one. A rigid rope has ONE length and it never changes, so there is
+#     no second regime and no apparatus to isolate. M7 now reports the period, the
+#     undriven decay, and `max_overshoot_past_grab_len_px` — which is what a rope
+#     that is genuinely rigid has instead of a sag.
+#   * M17 was the reel sweep plus a two-branch radial mode (omega_r, zeta_r,
+#     t_ring, l_lag, l_sag). Every one of those is a property of a spring. M17 is
+#     now the SWING ENVELOPE: from a grab at rope length L, what is reachable on
+#     release — reported in the ANCHOR's frame and in CELLS, because the anchor is
+#     the cell that got painted and cells are what the Terrains brush lays down.
+#   * The mantle's F3 annulus (rest_len_min + l_lag) became a TAUTNESS band,
+#     |r - grab_len| <= MOVE.mantle_taut_slop, which is what Player.gd now tests.
+# The spring-era artifacts are kept verbatim under build/measured/superseded/.
+#
 # WRITE SAFETY. --mode=post NEVER writes tower/baseline_physics.json. It writes
 # tower/baseline_physics_post.json (+ _seed_post) and then reads the PRE artifact
 # back to print the PRE/POST identity table. The pre-rescale measurement is the
@@ -571,10 +593,13 @@ func _teleport(pos: Vector2, vel := Vector2.ZERO) -> void:
 	PhysicsServer2D.body_set_state(player.get_rid(), PhysicsServer2D.BODY_STATE_LINEAR_VELOCITY, vel)
 	PhysicsServer2D.body_set_state(player.get_rid(), PhysicsServer2D.BODY_STATE_ANGULAR_VELOCITY, 0.0)
 
-# Releasing an action that was never pressed is a no-op, so adding T1's three
-# new actions here cannot move any M1..M15 number.
+# Releasing an action that was never pressed is a no-op, so adding T1's new
+# actions here cannot move any M1..M15 number.
+# L62 CUT THE REEL, so `reel_in` / `reel_out` are gone from project.godot's
+# InputMap; releasing an action that does not exist is an engine ERROR, not a
+# no-op, so they are removed here rather than left "harmlessly".
 func _all_up() -> void:
-	for a in ["move_left", "move_right", "jump", "fire", "dive", "reel_in", "reel_out"]:
+	for a in ["move_left", "move_right", "jump", "fire", "dive"]:
 		Input.action_release(a)
 
 func _reset_tongue() -> void:
@@ -589,7 +614,9 @@ func _reset_tongue() -> void:
 	# T1 state. These fields did not exist when M1..M15 were frozen, so zeroing
 	# them cannot move a pre-T1 number; it makes each probe independent of the
 	# one before it, which the tick-resolution window probes need.
-	player.reel_manual = false
+	# `reel_manual` was deleted with the reel (L62) — writing an absent property
+	# is an "Invalid set index" and was one of the two boot crashes.
+	player.grab_len = 0.0
 	player.buffer_left = 0
 	player.coyote_left = 0
 	player.jump_cut_armed = false
@@ -1060,13 +1087,37 @@ func _air_steer() -> void:
 func _anchor_y() -> float:
 	return -800.0 * US
 
+# THE ANCHOR PLATE IS A RIGGING DEVICE, NOT LEVEL GEOMETRY, AND IT IS TAKEN OUT
+# OF THE WAY ONCE THE GRIP IS TAKEN. The plate exists because the method rules
+# require a REAL `fire` at a REAL surface; but it is 1153 px wide and its bottom
+# face IS the anchor plane, so while it is solid the fixture, not the rope, sets
+# two limits that have nothing to do with the game:
+#   * a body hung at angle d on a rope of length L sits only L*cos(d) below the
+#     plane, so a SHORT rope at a HIGH angle starts INSIDE the slab (a 38.5 px
+#     rope at 85 deg hangs 3.35 px below the plane against a 7 px half-height) and
+#     the solver ejects it — the sample then measures an ejection, not a swing;
+#   * a pumped arc past 90 degrees, which is exactly what L59(a) is for, hits the
+#     slab, so the envelope would report the fixture's ceiling instead of the rope.
+# A shipped anchor is a knob or a lip you can hang beside and swing past, so the
+# plate's collision is disabled the moment the grip exists and re-enabled by the
+# NEXT rig, which needs it back to attach. `player.anchor` is never written: the
+# grip was made against the real surface and stays exactly where it landed.
+func _plate_solid(on: bool) -> void:
+	if ceiling != null:
+		ceiling.collision_layer = 1 if on else 0
+
 func _rig_rope(L: float, deg: float) -> bool:
 	var A := Vector2(lane_pend, _anchor_y())
 	var a := deg_to_rad(deg)
 	var P := A + Vector2(sin(a), cos(a)) * L
 	_all_up()
 	_reset_tongue()
-	_teleport(P, Vector2.ZERO)
+	# STAGE THE ATTACH FROM STRAIGHT DOWN, ALWAYS. The shot only has to produce
+	# anchor == A and grab_len == L, and a body hung directly under A is L px clear
+	# of the plate at every rope length this harness uses — so the requested angle
+	# never has to be survivable with the plate solid.
+	_plate_solid(true)
+	_teleport(A + Vector2(0.0, L), Vector2.ZERO)
 	await physics_frame
 	player.aim_override = A
 	Input.action_press("fire")
@@ -1079,24 +1130,29 @@ func _rig_rope(L: float, deg: float) -> bool:
 	if not ok:
 		_all_up()
 		return false
-	# force the exact rope length and re-place the body at rest: the tongue's flight
-	# time (L / TONGUE_SPEED) let the body fall, so the attach state is not the state
-	# we want to measure from. `fire` stays held for the whole swing.
+	# force the exact rope length and place the body at the requested angle, at
+	# rest: the tongue's flight time (L / TONGUE_SPEED) let the body fall, so the
+	# attach state is not the state we want to measure from. `fire` stays held for
+	# the whole swing.
+	# L61: grab_len IS the rope. There is nothing else to pin — rest_len is written
+	# back to grab_len by Player._physics_process every tick and is decoration.
 	player.grab_len = L
 	player.rest_len = L
 	player.attach_t = 0.0
+	_plate_solid(false)
 	_teleport(P, Vector2.ZERO)
 	await physics_frame
 	return true
 
-func _swing(L: float, ticks: int, hold_len: bool) -> Array:
+# Sample the swing. THE `hold_len` PARAMETER IS GONE WITH THE SPRING (L61/L62): a
+# rigid rope has ONE length, set at the grab and never changed, so there is no
+# "held" regime to distinguish from a "natural reel-in" one. The old probe re-pinned
+# rest_len every tick to fake a fixed-length pendulum out of a shortening one; that
+# apparatus measured a mechanism that no longer exists and is deleted, not ported.
+func _swing(L: float, ticks: int) -> Array:
 	var A := Vector2(lane_pend, _anchor_y())
 	var samples := []
 	for i in ticks:
-		if hold_len:
-			# Player._physics_process reels rest_len down by CONTRACT_SPEED*dt BEFORE it
-			# uses it, so pinning it to L would hold L - 1.667 px. Pre-compensate.
-			player.rest_len = L + player.CONTRACT_SPEED * dt
 		await physics_frame
 		var d := player.global_position - A
 		samples.append([i + 1, atan2(d.x, d.y), d.length(), player.linear_velocity.length()])
@@ -1138,48 +1194,40 @@ func _period_of(samples: Array) -> Dictionary:
 func _m7_m8_pendulum() -> void:
 	var rows := []
 	for L in pend_lens:
-		for hold in [true, false]:
-			_say("M7 — rope %.0f px, %s" % [L, "length held" if hold else "natural reel-in"])
-			if not await _rig_rope(L, 30.0):
-				rows.append({"rest_len_px": L, "held": hold, "error": "attach failed"})
-				continue
-			var s := await _swing(L, int(round(9.0 / dt)), hold)
-			var p := _period_of(s)
-			_all_up()
-			rows.append({
-				"rest_len_px": L,
-				"rest_len_cells": L / cell_px,
-				"rest_len_post_px": L * TO_POST,
-				"length_held": hold,
-				"start_angle_deg": 30.0,
-				"period_mean_s": p["period_mean_s"],
-				"periods_s": p["periods_s"],
-				"zeta_log_decrement": p["zeta_log_decrement"],
-				"final_rope_len_px": s[s.size() - 1][2],
-			})
-		# static sag at this length, both regimes
+		_say("M7 — rigid rope %.0f px" % L)
+		if not await _rig_rope(L, 30.0):
+			rows.append({"rope_px": L, "error": "attach failed"})
+			continue
+		var s := await _swing(L, int(round(9.0 / dt)))
+		var p := _period_of(s)
+		var r_max := 0.0
+		for e in s:
+			r_max = maxf(r_max, float(e[2]))
+		_all_up()
+		rows.append({
+			"rope_px": L,
+			"rope_cells": L / cell_px,
+			"rope_post_px": L * TO_POST,
+			"start_angle_deg": 30.0,
+			"period_mean_s": p["period_mean_s"],
+			"periods_s": p["periods_s"],
+			"zeta_log_decrement": p["zeta_log_decrement"],
+			"final_rope_len_px": s[s.size() - 1][2],
+			"max_rope_len_over_swing_px": r_max,
+			"max_overshoot_past_grab_len_px": r_max - L,
+		})
+		# the hang. On a RIGID rope this is the whole of what "sag" ever meant: the
+		# body hangs at exactly grab_len and the residual is solver noise, not g/K.
 		if await _rig_rope(L, 0.0):
-			await _swing(L, int(round(4.0 / dt)), true)
-			var sag: float = player.global_position.distance_to(Vector2(lane_pend, _anchor_y())) - L
+			await _swing(L, int(round(4.0 / dt)))
+			var hang: float = player.global_position.distance_to(Vector2(lane_pend, _anchor_y()))
 			_all_up()
-			rows.append({"rest_len_px": L, "regime": "length held at grab_len",
-				"static_sag_px": sag,
-				"static_sag_cells": sag / cell_px, "static_sag_post_px": sag * TO_POST,
-				"stiffness_in_effect": "SPRING_K * CAP_STIFFEN (dist > grab_len)"})
-		if await _rig_rope(L, 0.0):
-			await _swing(L, int(round(6.0 / dt)), false)   # let it reel all the way in
-			var A0 := Vector2(lane_pend, _anchor_y())
-			var d: float = player.global_position.distance_to(A0)
-			var rl: float = player.rest_len
-			_all_up()
-			rows.append({"rest_len_px": L, "regime": "natural, fully reeled in",
-				"settled_dist_px": d, "settled_rest_len_px": rl,
-				"settled_grab_len_px": L,
-				"static_sag_px": d - rl, "static_sag_cells": (d - rl) / cell_px,
-				"static_sag_post_px": (d - rl) * TO_POST,
-				"stiffness_in_effect": "SPRING_K (dist < grab_len)"})
+			rows.append({"rope_px": L, "regime": "static hang, rigid rope",
+				"settled_dist_px": hang,
+				"sag_past_grab_len_px": hang - L,
+				"sag_past_grab_len_cells": (hang - L) / cell_px})
 	out["M7_pendulum"] = _mm(rows, "T, L, -",
-	"a ceiling plate's bottom face at y=-800 is the anchor plane. The frog is teleported to anchor + L*(sin30, cos30), aim_override is set to the anchor, `fire` is pressed and HELD; once attached, grab_len and rest_len are forced to exactly L and the body is re-teleported to the start at zero velocity (the tongue's L/TONGUE_SPEED flight time would otherwise contaminate the release state). Angle = atan2(dx, dy) from the anchor. `length_held` = true re-pins rest_len to L + CONTRACT_SPEED*dt every tick (the player reels it down by exactly that much before using it), isolating the pendulum mode; false is the REAL game, in which CONTRACT_SPEED reels rest_len toward PULL_FACTOR*grab_len during the swing, so its 'period' is a shortening pendulum's and is reported for honesty, not for use as a constant. Each swing runs 9 s so even the 380 px rope yields three zero crossings. Period = time between alternate zero crossings of the angle, sub-tick interpolated. zeta from the log decrement over amplitudes 0 and 2. static sag is measured in BOTH regimes at angle 0: with the length held the body necessarily hangs past grab_len, so Player.gd's CAP_STIFFEN multiplies SPRING_K by 5 and the sag is 5x smaller than g/K; left natural, the rope reels to PULL_FACTOR*grab_len first and the hang is inside grab_len, where the stiffness really is SPRING_K.")
+	"a ceiling plate's bottom face at y=-800 is the anchor plane. The frog is teleported to anchor + L*(sin30, cos30), aim_override is set to the anchor, `fire` is pressed and HELD; once attached, grab_len is forced to exactly L and the body is re-teleported to the start at zero velocity (the tongue's L/TONGUE_SPEED flight time would otherwise contaminate the release state). Angle = atan2(dx, dy) from the anchor. L61 DELETED THE TWO REGIMES this probe used to sweep: the rope is inextensible, grab_len never changes while attached, and the constraint in Player._integrate_forces puts the body back ON the circle every tick, so there is exactly one length and no reel to hold against. `max_overshoot_past_grab_len_px` is the residual — it is what a rope that is genuinely rigid has instead of a sag, and it is reported so a regression in the constraint is visible as a number. Each swing runs 9 s so even the longest rope yields three zero crossings. Period = time between alternate zero crossings of the angle, sub-tick interpolated. zeta from the log decrement over amplitudes 0 and 2; on a rigid rope that decay is ISOTROPIC linear damping alone (MOVE.damp_effective), because the rope's radial damper died with the spring.")
 
 	# M8 — swing apex from a 312 px rope (= 120 post px), start 40 deg
 	_say("M8 — swing apex sweep, rope 312 px, start 40 deg")
@@ -1190,6 +1238,7 @@ func _m7_m8_pendulum() -> void:
 			best = r
 	out["M8_swing_apex"] = _mm({
 		"rope_px": 312.0 * US, "rope_post_px": 120.0, "start_deg": 40.0,
+		"rope_model": "rigid (L61)",
 		"best": best,
 		"swing_apex_px": best.get("apex_rise_above_release_px", null),
 		"swing_apex_cells": (float(best["apex_rise_above_release_px"]) / cell_px) if not best.is_empty() else null,
@@ -1206,7 +1255,7 @@ func _release_sweep(L: float, start_deg: float, n: int, flight_s: float) -> Arra
 	var rows := []
 	if not await _rig_rope(L, start_deg):
 		return rows
-	var ref := await _swing(L, int(round(4.0 / dt)), true)
+	var ref := await _swing(L, int(round(4.0 / dt)))
 	var half := ref.size()
 	for i in range(1, ref.size()):
 		if float(ref[i - 1][1]) > 0.0 and float(ref[i][1]) <= 0.0:
@@ -1218,14 +1267,15 @@ func _release_sweep(L: float, start_deg: float, n: int, flight_s: float) -> Arra
 		if not await _rig_rope(L, start_deg):
 			continue
 		for i in rel_tick:
-			player.rest_len = L + player.CONTRACT_SPEED * dt
-			await physics_frame
+			await physics_frame            # L61: nothing to re-pin; the rope is rigid
 		var rel := player.global_position
 		var rel_v := player.linear_velocity
 		var ang := rad_to_deg(atan2(rel.x - A.x, rel.y - A.y))
 		Input.action_release("fire")
 		var rise := 0.0
 		var dx_at_apex := 0.0
+		var apex_y := rel.y
+		var carry := 0.0          # max |x - anchor.x| reached in free flight
 		var chord := NAN
 		var prev := rel
 		var end := rel
@@ -1235,6 +1285,8 @@ func _release_sweep(L: float, start_deg: float, n: int, flight_s: float) -> Arra
 			if rel.y - q.y > rise:
 				rise = rel.y - q.y
 				dx_at_apex = q.x - rel.x
+				apex_y = q.y
+			carry = maxf(carry, absf(q.x - A.x))
 			if is_nan(chord) and i > 2 and q.y >= rel.y and prev.y < rel.y:
 				chord = q.x - rel.x
 			prev = q
@@ -1242,6 +1294,14 @@ func _release_sweep(L: float, start_deg: float, n: int, flight_s: float) -> Arra
 		_all_up()
 		rows.append({
 			"flight_s": flight_s,
+			# THE TWO NUMBERS A LEVEL DESIGNER PLANS AGAINST, both stated in the
+			# ANCHOR's frame because the anchor is the cell you painted:
+			#   height GAIN above the anchor (negative = you never got level with it)
+			#   horizontal CARRY from the anchor
+			"apex_above_anchor_px": A.y - apex_y,
+			"apex_above_anchor_cells": (A.y - apex_y) / cell_px,
+			"max_carry_from_anchor_px": carry,
+			"max_carry_from_anchor_cells": carry / cell_px,
 			"dx_over_flight_px": end.x - rel.x,
 			"dy_over_flight_px": end.y - rel.y,
 			"dx_over_flight_cells": (end.x - rel.x) / cell_px,
@@ -1264,15 +1324,24 @@ func _envelope_case(L: float, deg: float, n: int) -> Dictionary:
 	var best_rise := 0.0
 	var best_chord := 0.0
 	var best_dx := 0.0
+	var best_gain := -1.0e30
+	var best_carry := 0.0
 	for r in rows:
 		best_rise = maxf(best_rise, float(r["apex_rise_above_release_px"]))
 		best_dx = maxf(best_dx, absf(float(r["dx_over_flight_px"])))
+		best_gain = maxf(best_gain, float(r["apex_above_anchor_px"]))
+		best_carry = maxf(best_carry, float(r["max_carry_from_anchor_px"]))
 		if not is_nan(float(r["level_chord_dx_px"])):
 			best_chord = maxf(best_chord, absf(float(r["level_chord_dx_px"])))
 	return {
 		"rope_px": L, "rope_cells": L / cell_px, "start_deg": deg,
 		"max_rise_above_release_px": best_rise,
 		"max_rise_above_release_cells": best_rise / cell_px,
+		# the two headline numbers, in the anchor's frame
+		"max_height_gain_above_anchor_px": best_gain,
+		"max_height_gain_above_anchor_cells": best_gain / cell_px,
+		"max_carry_from_anchor_px": best_carry,
+		"max_carry_from_anchor_cells": best_carry / cell_px,
 		"max_level_chord_px": best_chord,
 		"max_level_chord_cells": best_chord / cell_px,
 		"max_abs_dx_over_2s_flight_px": best_dx,
@@ -1287,7 +1356,7 @@ func _swing_envelope() -> void:
 		"case_60deg": await _envelope_case(L, 60.0, 12),
 		"case_85deg": await _envelope_case(L, 85.0, 12),
 	}, "L, cells, deg",
-	"rope length held at 380 px (just inside MAX_LEN 400) at TWO energies: released from rest at 60 deg and at 85 deg (85 is about the most a stationary grab can give). The first half-swing of each is divided into 12 release ticks; EACH IS A FRESH RIG, so the samples are independent. After release, free flight is followed for 2.0 s and five things are recorded: apex rise above the release point, horizontal offset at that apex, the level chord (dx when y comes back to the release height), and total dx/dy over the flight. Run 1 recorded 'rise above the ANCHOR' and 'distance from the anchor' instead; both were useless — the body never rises above a ceiling anchor, and distance-from-anchor is dominated by the fall. NOTE THE SCOPE: this is a swing entered from REST. A grab taken while already moving, and pumping, both add energy; that is the plan's M19 PENDULUM-ROLLOUT and needs T1 verbs that do not exist at wave 0. So these rows are a LOWER bound on the envelope, and the right comparison for the L_SWING = 10.84 cells seed, which is a MODEL-MAX-ish number. No closed form is asserted here.")
+	"rope 380 px (just inside MAX_LEN 400) at TWO energies: released from rest at 60 deg and at 85 deg off straight-down. The first half-swing of each is divided into 12 release ticks; EACH IS A FRESH RIG, so the samples are independent. After release, free flight is followed for 2.0 s and the reachable set is recorded IN THE ANCHOR'S FRAME — max height gain above the anchor and max horizontal carry from it — as well as in the release point's frame. L61 made the rope RIGID, so this is now a real pendulum and not a spring: the constraint force is perpendicular to the motion and does no work, and nothing is re-pinned during the arc. NOTE THE SCOPE: this is a swing entered from REST and NOT PUMPED, so it is a LOWER bound. Pumping (L59a's tangential air control) adds energy on every arc; the T1 `swing_envelope` probe measures that separately.")
 
 # ------------------------------------------------------------ M10 ground
 
@@ -2270,8 +2339,8 @@ func _mantle_trial(pos: Vector2, vel: Vector2, a: Vector2, grab: float, rest: fl
 	# the acceptance map comes out alternating admitted/ejected.
 	while player._ccd_rearm > 0:
 		await physics_frame
-	# park the rope for the placement tick, or the spring fires on the stale
-	# position and the body arrives with a velocity nobody asked for
+	# park the rope for the placement tick, or the constraint snaps the body onto
+	# the stale circle and it arrives with a velocity nobody asked for
 	player.attached = false
 	player.buffer_left = 0
 	player.coyote_left = 0
@@ -2299,7 +2368,6 @@ func _mantle_trial(pos: Vector2, vel: Vector2, a: Vector2, grab: float, rest: fl
 	player.grab_len = grab
 	player.rest_len = rest
 	player.attach_t = 0.0
-	player.reel_manual = true                # no PULL_FACTOR drift during the trial
 	Input.action_press("jump")
 	await physics_frame                      # THE tick the verb is evaluated on
 	Input.action_release("jump")
@@ -2314,8 +2382,8 @@ func _mantle_trial(pos: Vector2, vel: Vector2, a: Vector2, grab: float, rest: fl
 		"r": p0.distance_to(a),
 	}
 
-# a trial at the canonical grip: anchor 48 px away, rope neither slack nor
-# stretched, so the only thing under test is the axis being swept.
+# a trial at the canonical grip: anchor 48 px away, the rope well inside
+# MOVE.mantle_taut_slop of taut, so the only thing under test is the axis swept.
 func _mantle_at(dx: float, dy: float, vel: Vector2, rise: int) -> Dictionary:
 	var pos := Vector2(lip_ref_x + dx, T1_LIP_Y + dy)
 	var ay := T1_LIP_Y + float(rise) * Coords.CELL_PX + 8.0
@@ -2323,12 +2391,13 @@ func _mantle_at(dx: float, dy: float, vel: Vector2, rise: int) -> Dictionary:
 	var ax := sqrt(maxf(0.0, 48.0 * 48.0 - dy_a * dy_a))
 	var a := Vector2(pos.x - ax, ay)
 	var r := pos.distance_to(a)
-	# rest_len sits 1 px INSIDE r, not exactly on it. F4's domain line requires
-	# tension positive (r >= rest_len), and the body falls ~0.02 px during the
-	# placement tick — so with rest_len == r, every configuration whose anchor is
-	# BELOW the body fails that clause for a reason that is the rig's and not the
-	# verb's. Measured: with rest_len == r the rise sweep rejected rise 2 and 3,
-	# which mantle_max_rise_cells = 3 plainly admits.
+	# grab_len sits 4 px OUTSIDE r. Two reasons, and both are the rig's rather than
+	# the verb's: the rope must be SLACK for the placement tick (dist <= grab_len
+	# makes L61's constraint return early, so it cannot snap the body onto the
+	# circle and hand it a velocity nobody asked for), and 4 px is well inside
+	# MOVE.mantle_taut_slop, so _mantle_target still reads the rope as taut. rest_len
+	# is decoration under L61 — Player._physics_process writes it back to grab_len
+	# every tick — and is passed only because the signature predates the ruling.
 	var t := await _mantle_trial(pos, vel, a, r + 4.0, r - 1.0)
 	return t
 
@@ -2525,204 +2594,314 @@ func _t1_mantle() -> void:
 		"rise": rrows,
 		"destination_run_width": wrows,
 		"headroom": hrows,
+		# L61 REPLACED THE ANNULUS WITH A TAUTNESS TEST. The spring's inner wall
+		# (rest_len_min + l_lag) is gone; _mantle_target now admits |r - grab_len|
+		# <= MOVE.mantle_taut_slop, so the "annulus" is a band centred on grab_len.
 		"annulus": {"admitted_r_lo_px": annulus_lo, "admitted_r_hi_px": annulus_hi,
-			"rest_len_min_px": player.MOVE.rest_len_min, "l_lag_px": player.MOVE.l_lag,
-			"predicted_inner_wall_px": player.MOVE.rest_len_min + player.MOVE.l_lag,
+			"grab_len_pinned_px": 140.0,
+			"taut_slop_px": player.MOVE.mantle_taut_slop,
+			"predicted_lo_px": 140.0 - player.MOVE.mantle_taut_slop,
+			"predicted_hi_px": 140.0 + player.MOVE.mantle_taut_slop,
 			"samples": arows},
 		"phase_confirmation": {"phases": PHASES, "admitted": ok,
 			"landing_y_px": lands,
 			"lip_y_px": T1_LIP_Y,
 			"stand_offset_below_lip_px": ((float(lands[0]) - T1_LIP_Y) if lands.size() > 0 else null)},
 	}, "L, L·T⁻¹, cells",
-	"M16. THE VERB ITSELF IS RUN, end to end — no predicate is called directly. Fixture: a FLOATING one-cell-thick shelf whose top is the lip plane at y = -320 (a multiple of 16, inside Woods so no band gimmick applies), on a lane snapped to the 16 px grid because _mantle_target does floori(x / CELL_PX). Per trial the rope is parked (attached = false) for one placement tick so the spring cannot fire on the stale position, the body is teleported via body_set_state, and on the NEXT tick the grip is written (anchor, grab_len, rest_len, attached, reel_manual so PULL_FACTOR cannot drift it) and `jump` is pressed for exactly one tick; the mantle is scored by `attached` going false, which with `fire` held and no crumble/wet band is reachable only through _do_mantle. EVERY SAMPLE RECORDS THE BODY'S ACTUAL POSITION AND VELOCITY at that tick, not the requested one, and a sample whose actual position is more than 0.5 px from the request is marked `ejected` (the hull overlapped solid) and excluded from the band. Axes: a 2 px acceptance map over dx in [-40,40] x dy in [-20,40]; 1 px cuts through it; |v| swept at 1 px/s in 8 directions to the first rejection; grip row vs lip row for rise -2..6; shelf width 1..4 cells; a roof swept down over the destination run; and r(body,anchor) swept at 1 px from 8 to 140 px with grab_len pinned at 140. dx is measured from the centre of the shelf's SECOND column, dy = body.y - lip.y (positive = the body is BELOW the lip).")
+	"M16. THE VERB ITSELF IS RUN, end to end — no predicate is called directly. Fixture: a FLOATING one-cell-thick shelf whose top is the lip plane at y = -320 (a multiple of 16, inside Woods so no band gimmick applies), on a lane snapped to the 16 px grid because _mantle_target does floori(x / CELL_PX). Per trial the rope is parked (attached = false) for one placement tick so L61's constraint cannot snap the body onto the stale circle, the body is teleported via body_set_state, and on the NEXT tick the grip is written (anchor, grab_len 4 px outside the separation so the rope is slack for the placement yet still inside MOVE.mantle_taut_slop, attached) and `jump` is pressed for exactly one tick; the mantle is scored by `attached` going false, which with `fire` held and no crumble/wet band is reachable only through _do_mantle. EVERY SAMPLE RECORDS THE BODY'S ACTUAL POSITION AND VELOCITY at that tick, not the requested one, and a sample whose actual position is more than 0.5 px from the request is marked `ejected` (the hull overlapped solid) and excluded from the band. Axes: a 2 px acceptance map over dx in [-40,40] x dy in [-20,40]; 1 px cuts through it; |v| swept at 1 px/s in 8 directions to the first rejection; grip row vs lip row for rise -2..6; shelf width 1..4 cells; a roof swept down over the destination run; and r(body,anchor) swept at 1 px from 8 to 140 px with grab_len pinned at 140, which under L61 measures the TAUTNESS band |r - grab_len| <= MOVE.mantle_taut_slop rather than the spring's old rest_len_min + l_lag annulus. dx is measured from the centre of the shelf's SECOND column, dy = body.y - lip.y (positive = the body is BELOW the lip).")
 
-# --------------------------------------------------------- T1 · reel / rope
+# --------------------------------------------- T1 · the rigid-rope swing (M17)
+#
+# WHAT USED TO BE HERE AND WHY IT IS GONE. M17 was a reel sweep (`reel_in` /
+# `reel_out` held to their stops, rest_len rate, l_lag, l_sag) plus a two-branch
+# radial mode (omega_r, zeta_r, t_ring, SPRING_K vs SPRING_K*CAP_STIFFEN). L61
+# made the rope INEXTENSIBLE and L62 CUT the reel, so every one of those
+# quantities describes a mechanism that is no longer in Player.gd: there is one
+# rope length, fixed at the grab, with no rest length to drive, no stiffness to
+# ring at and no sag to hang by. Those probes are DELETED rather than ported —
+# porting a measurement of a deleted mechanism is how a stale number survives.
+#
+# WHAT REPLACES THEM IS THE NUMBER A LEVEL DESIGNER ACTUALLY PAINTS AGAINST:
+# THE SWING ENVELOPE. From a grab at rope length L, what is reachable when you
+# let go? Everything is reported in the ANCHOR'S FRAME, because the anchor is the
+# cell that got painted:
+#     height_gain   apex y above the anchor (negative = never got level with it)
+#     carry         how far sideways of the anchor the flight reaches
+# and in CELLS as well as px, because cells are the unit of the Terrains brush.
 
-func _t1_reel() -> void:
-	_t1_say("reel-in / pay-out rate, bounds and reachability")
-	await _drain_ccd()
-	var L := 120.0
-	if not await _rig_rope(L, 0.0):
-		t1["reel"] = _mm(null, "-", "rope rig failed")
-		return
-	var A := Vector2(lane_pend, _anchor_y())
-	# --- reel IN, held to the floor ---
-	var rin := []
-	Input.action_press("reel_in")
-	var rest_prev: float = player.rest_len
-	var rates := []
-	var lag_in := []          # r - rest_len on EVERY tick, not every 20th
-	for i in 400:
-		await physics_frame
-		var rl: float = player.rest_len
-		var r: float = player.global_position.distance_to(A)
-		if i > 0:
-			rates.append((rl - rest_prev) / dt)
-		# only while the reel is actually MOVING. Once rest_len hits its floor the
-		# reel velocity is zero and the lag collapses to the STATIC sag g/K, which
-		# is a different quantity: l_lag is the lag at v_reel and carries the
-		# radial damper term as well as the weight.
-		if i > 20 and rl > float(player.MOVE.rest_len_min) + 1.0:
-			lag_in.append(r - rl)
-		rest_prev = rl
-		if i % 20 == 0:
-			rin.append([i + 1, snappedf(rl, 0.0001), snappedf(r, 0.0001), snappedf(r - rl, 0.0001)])
-	var r_lo: float = player.global_position.distance_to(A)
-	var rest_lo: float = player.rest_len
-	var lag_lo: float = r_lo - rest_lo
-	Input.action_release("reel_in")
-	# settle at the floor with the reel stopped: what survives is the STATIC sag.
-	for i in 200:
-		await physics_frame
-	var sag_static: float = player.global_position.distance_to(A) - player.rest_len
-	# --- pay OUT, held to the cap ---
-	var rout := []
-	Input.action_press("reel_out")
-	var rates_out := []
-	rest_prev = player.rest_len
-	for i in 400:
-		await physics_frame
-		var rl: float = player.rest_len
-		var r: float = player.global_position.distance_to(A)
-		if i > 0:
-			rates_out.append((rl - rest_prev) / dt)
-		rest_prev = rl
-		if i % 20 == 0:
-			rout.append([i + 1, snappedf(rl, 0.0001), snappedf(r, 0.0001), snappedf(r - rl, 0.0001)])
-	var r_hi: float = player.global_position.distance_to(A)
-	var rest_hi: float = player.rest_len
-	Input.action_release("reel_out")
-	# --- does releasing the key hold the length, or does PULL_FACTOR drag it back? ---
-	var rest_at_release: float = player.rest_len
-	for i in 288:
-		await physics_frame
-	var rest_2s_later: float = player.rest_len
+const SWING_ANGLES := [30.0, 60.0, 85.0]   # deg off straight-down — the grab angle
+const SWING_RELEASES := 6                  # release ticks sampled per half-swing
+const SWING_FLIGHT_S := 2.0                # T — free flight followed after release
+const PUMP_HALVES := 6                     # half-swings a pumped probe is given
+const PUMP_DEADBAND := 5.0                 # L·T⁻¹ — below this |v_t| the pump holds
+                                           #     its last direction instead of
+                                           #     flapping at the arc's extreme
+const PUMP_FLIP_ARM := 30.0                # L·T⁻¹ — a half-swing only counts once
+                                           #     |v_t| has passed this
+const PUMP_CANDIDATES := 6                 # release ticks MEASURED per half-swing
+
+# Free flight from a recorded release state, replayed in the EMPTY dive lane —
+# nothing but gravity, the isotropic damping and L16's clamp acts on it, which is
+# what makes a large release sweep affordable. Returns absolute apex y (directly
+# comparable with the anchor's y) and the signed horizontal reach.
+func _free_flight(pos: Vector2, vel: Vector2, ticks: int, stop_at_apex: bool) -> Dictionary:
 	_all_up()
-
-	# steady rates: take the median of the middle of each hold, where the
-	# move_toward/clamp end effects are not in the sample
-	var mid_in := []
-	for i in range(20, mini(120, rates.size())):
-		mid_in.append(rates[i])
-	var mid_out := []
-	for i in range(20, mini(120, rates_out.size())):
-		mid_out.append(rates_out[i])
-	t1["reel"] = _mm({
-		"grab_len_px": L,
-		"reel_in_rate_px_s": (_stats(mid_in)["median"] if mid_in.size() > 0 else null),
-		"pay_out_rate_px_s": (_stats(mid_out)["median"] if mid_out.size() > 0 else null),
-		"contract_speed_constant_px_s": player.CONTRACT_SPEED,
-		"rest_len_floor_px": rest_lo,
-		"rest_len_ceiling_px": rest_hi,
-		"rest_len_min_constant_px": player.MOVE.rest_len_min,
-		"body_r_at_floor_px": r_lo,
-		"body_r_at_ceiling_px": r_hi,
-		"lag_at_floor_px": lag_lo,
-		"lag_at_ceiling_px": r_hi - rest_hi,
-		"l_lag_measured_px": (_stats(lag_in)["median"] if lag_in.size() > 0 else null),
-		"l_lag_samples": lag_in.size(),
-		"l_lag_spread_px": ([_stats(lag_in)["min"], _stats(lag_in)["max"]] if lag_in.size() > 0 else null),
-		"l_sag_static_px": sag_static,
-		"l_sag_closed_form_px": float(ProjectSettings.get_setting("physics/2d/default_gravity")) / player.SPRING_K,
-		"l_lag_constant_px": player.MOVE.l_lag,
-		"reel_range_px": r_hi - r_lo,
-		"reel_range_cells": (r_hi - r_lo) / cell_px,
-		"s_to_traverse_range": (r_hi - r_lo) / player.CONTRACT_SPEED,
-		"rest_len_held_after_release": {"at_release_px": rest_at_release,
-			"two_s_later_px": rest_2s_later, "drift_px": rest_2s_later - rest_at_release},
-		"reel_in_trace_tick_restlen_r_lag": rin,
-		"pay_out_trace_tick_restlen_r_lag": rout,
-	}, "L, L·T⁻¹, T",
-	"M17. Rigged exactly as M7: a ceiling plate's bottom face is the anchor plane, the frog is teleported to anchor + 120*(sin0, cos0), `fire` is pressed and HELD, grab_len and rest_len are forced to 120 and the body re-placed at rest. Then `reel_in` is held for 400 ticks and `reel_out` for 400 more, sampling rest_len and r = |body - anchor| every tick. The RATE is the median of d(rest_len)/dt over ticks 20..120 of each hold, which is inside the hold and clear of both end effects. `lag` is r - rest_len, i.e. §4.3.2a F3(b)'s l_lag measured rather than derived: the spring is simultaneously carrying weight and the radial damper. The last block releases both keys and waits 2 s to test whether the grip stays where the player left it (Player.reel_manual) or is dragged back to PULL_FACTOR*grab_len.")
-
-	# t_ring — the post-attach radial transient, measured in BOTH stiffness branches.
-	#
-	# THE ROPE HAS TWO SPRING RATES AND A ONE-SIDED SPRING, and a probe that
-	# ignores either measures neither. Player.gd multiplies SPRING_K by CAP_STIFFEN
-	# whenever dist > grab_len, and applies NO force at all when dist < rest_len.
-	# The first version of this probe pinned rest_len to the rope length and left
-	# grab_len there too, so the body hung PAST grab_len for the whole test: it
-	# settled at 1.523 px of stretch, which is g/(5K) and not g/K, and every
-	# omega/zeta it produced belonged to the stiffened branch. Both branches are
-	# now measured, each one self-checked against the regime it claims to be in.
-	_t1_say("radial mode: omega_r, zeta_r, t_ring (both stiffness branches)")
-	var radial_rows := []
-	for branch in [{"name": "spring_k", "grab": player.MAX_LEN, "amp": 4.0},
-			{"name": "cap_stiffen", "grab": L, "amp": 1.0}]:
-		await _drain_ccd()
-		if not await _rig_rope(L, 0.0):
-			continue
-		var A2 := Vector2(lane_pend, _anchor_y())
-		player.grab_len = float(branch["grab"])
-		player.reel_manual = true
-		# settle first, so the ring starts from the MEASURED equilibrium and the
-		# static sag is a measurement rather than a term carried in from g/K
-		for i in 400:
-			player.rest_len = L
-			player.grab_len = float(branch["grab"])
-			await physics_frame
-		var sag: float = player.global_position.distance_to(A2) - L
-		var amp: float = float(branch["amp"])
-		_teleport(A2 + Vector2(0.0, L + sag + amp), Vector2.ZERO)
+	_reset_tongue()
+	_teleport(Vector2(lane_dive, pos.y), vel)
+	var apex := pos.y
+	var reach := 0.0
+	var n := 0
+	for i in ticks:
 		await physics_frame
-		player.linear_velocity = Vector2.ZERO
-		var rs := []
-		var min_stretch := 1.0e30
-		var max_dist := 0.0
-		for i in 600:
-			player.rest_len = L
-			player.grab_len = float(branch["grab"])
-			await physics_frame
-			var dist: float = player.global_position.distance_to(A2)
-			min_stretch = minf(min_stretch, dist - L)
-			max_dist = maxf(max_dist, dist)
-			rs.append(dist - L)
-		_all_up()
-		# peaks of the displacement ABOUT THE SETTLED SAG, which is what the mode
-		# decays onto — measuring about zero mixes the sag into the log decrement
-		var peaks := []
-		var peak_t := []
-		for i in range(1, rs.size() - 1):
-			var a: float = float(rs[i]) - sag
-			if a > float(rs[i - 1]) - sag and a >= float(rs[i + 1]) - sag and a > 0.0:
-				peaks.append(a)
-				peak_t.append(float(i + 1) * dt)
-		var period := NAN
-		if peak_t.size() >= 2:
-			period = (float(peak_t[peak_t.size() - 1]) - float(peak_t[0])) / float(peak_t.size() - 1)
-		var zeta := NAN
-		if peaks.size() >= 3 and float(peaks[0]) > 0.0 and float(peaks[2]) > 0.0:
-			var ld: float = log(float(peaks[0]) / float(peaks[2])) / 2.0
-			zeta = ld / sqrt(4.0 * PI * PI + ld * ld)
-		var omega_d := (2.0 * PI / period) if not is_nan(period) else NAN
-		var omega_n := (omega_d / sqrt(maxf(1.0e-9, 1.0 - zeta * zeta))) if not is_nan(zeta) else NAN
-		var t_ring := (1.0 / (zeta * omega_n)) if (not is_nan(zeta) and zeta > 0.0 and not is_nan(omega_n)) else NAN
-		var k_eff: float = player.SPRING_K * (player.CAP_STIFFEN if str(branch["name"]) == "cap_stiffen" else 1.0)
-		radial_rows.append({
-			"branch": branch["name"],
-			"grab_len_px": branch["grab"],
-			"rest_len_px": L,
-			"ring_amplitude_px": amp,
-			"settled_sag_px": sag,
-			"sag_closed_form_px": float(ProjectSettings.get_setting("physics/2d/default_gravity")) / k_eff,
-			"damped_period_s": period,
-			"omega_d_rad_s": omega_d,
-			"zeta_r": zeta,
-			"omega_r_rad_s": omega_n,
-			"t_ring_s": t_ring,
-			"omega_r_closed_form_rad_s": sqrt(k_eff / player.mass),
-			"zeta_r_closed_form": player.DAMP / (2.0 * sqrt(k_eff * player.mass)),
-			"t_ring_closed_form_s": 1.0 / ((player.DAMP / (2.0 * sqrt(k_eff * player.mass))) * sqrt(k_eff / player.mass)),
-			"min_stretch_px": min_stretch,
-			"rope_stayed_taut": min_stretch > 0.0,
-			"max_dist_px": max_dist,
-			"stayed_in_branch": (max_dist > float(branch["grab"])) if str(branch["name"]) == "cap_stiffen" else (max_dist <= float(branch["grab"])),
-			"peaks_px": peaks,
-		})
-	t1["rope_radial_mode"] = _mm(radial_rows, "T, T⁻¹, -",
-	"M17's radial half. Rig as M7 at a 120 px rope hanging straight down, hold `fire`, then pin rest_len at 120 and grab_len at the branch's value on EVERY tick (reel_manual, so the automatic PULL_FACTOR settle cannot move it). Let it SETTLE for 400 ticks and record the settled sag as a measurement; then displace the body by `ring_amplitude_px` further out along the rope with zero velocity and sample r - rest_len for 600 ticks. Peaks are taken about the settled sag, not about zero, because the mode decays onto the sag. zeta from the log decrement over peaks 0 and 2, omega_r = omega_d/sqrt(1-zeta^2), t_ring = 1/(zeta*omega_r). TWO BRANCHES, because Player.gd has two spring rates: `spring_k` puts grab_len at MAX_LEN so the body never passes it and k = SPRING_K; `cap_stiffen` puts grab_len at the rope length so the body necessarily hangs past it and k = SPRING_K*CAP_STIFFEN. `rope_stayed_taut` (min stretch > 0) and `stayed_in_branch` are self-checks: the spring is ONE-SIDED, so a ring big enough to go slack is not measuring a linear mode at all, and the amplitudes are chosen small enough that neither happens. Every `*_closed_form_*` row is the linear prediction, printed for cross-check only and labelled as such.")
+		n += 1
+		var q := player.global_position
+		apex = minf(apex, q.y)
+		reach = maxf(reach, absf(q.x - lane_dive))
+		if stop_at_apex and i > 2 and player.linear_velocity.y >= 0.0:
+			break
+	# x is monotone in sign(vx) under gravity + isotropic damping with no input, so
+	# the extreme |dx| carries the sign of the release velocity.
+	return {"apex_y": apex, "rise_px": pos.y - apex,
+		"dx_px": reach * signf(vel.x), "ticks": n}
 
-	# recovery bleed: what a high-speed attach costs in speed
+# ONE PUMPED SWING, driven end to end through the real verbs. The energy L59(a)
+# injects goes as ix * tangent.x * v_t, so the in-phase key is
+# sign(tangent.x * v_t) — which, because tangent.x = rope.y/|rope| keeps one sign
+# for any arc under 90 deg, is just "hold one direction through the arc and flip
+# at the extreme". That is a human input pattern, not a per-tick oracle.
+func _pump_swing(L: float, start_deg: float, halves: int) -> Dictionary:
+	await _drain_ccd()
+	if not await _rig_rope(L, start_deg):
+		return {"error": "attach failed"}
+	var A := Vector2(lane_pend, _anchor_y())
+	var rows := []                 # [tick, pos, vel, half]
+	var h_ang := []
+	var h_spd := []
+	for i in halves:
+		h_ang.append(0.0)
+		h_spd.append(0.0)
+	var half := 0
+	var last_sign := 0
+	var armed := false
+	var dir := 0
+	var t := 0
+	var last_flip := 0
+	var max_r := 0.0
+	var anomaly := ""
+	var cap: int = halves * 400 + 300
+	while t < cap and half < halves:
+		var rope: Vector2 = player.global_position - A
+		var vt := 0.0
+		var tangent := Vector2.ZERO
+		if rope.length_squared() > 1.0e-4:
+			tangent = rope.orthogonal().normalized()
+			vt = player.linear_velocity.dot(tangent)
+		if absf(vt) > PUMP_DEADBAND:
+			dir = signi(int(signf(tangent.x * vt)))
+		Input.action_release("move_left")
+		Input.action_release("move_right")
+		if dir != 0:
+			Input.action_press("move_right" if dir > 0 else "move_left")
+		await physics_frame
+		t += 1
+		if not player.attached:
+			anomaly = "the grip let go at tick %d" % t
+			break
+		var s := signi(int(signf(vt)))
+		if absf(vt) > PUMP_FLIP_ARM:
+			armed = true
+		if armed and s != 0 and last_sign != 0 and s != last_sign:
+			half += 1
+			armed = false
+			last_flip = t
+		if s != 0:
+			last_sign = s
+		# A DEAD SWING IS A RESULT, NOT A HANG.
+		if t - last_flip > 600:
+			anomaly = "stalled: no arc extreme for 600 ticks"
+			break
+		var d: Vector2 = player.global_position - A
+		var hi: int = clampi(half, 0, halves - 1)
+		rows.append([t, player.global_position, player.linear_velocity, hi])
+		h_ang[hi] = maxf(float(h_ang[hi]), rad_to_deg(absf(atan2(d.x, d.y))))
+		h_spd[hi] = maxf(float(h_spd[hi]), player.linear_velocity.length())
+		max_r = maxf(max_r, d.length())
+		if max_r > L + 2.0 and anomaly == "":
+			anomaly = "rope reached %.2f px against a %.2f px grab_len" % [max_r, L]
+	Input.action_release("move_left")
+	Input.action_release("move_right")
+	_all_up()
+	return {"rows": rows, "halves_done": half, "ticks": t, "anchor": A,
+		"half_angle_deg": h_ang, "half_speed_px_s": h_spd,
+		"max_rope_len_px": max_r, "grab_len_px": L, "anomaly": anomaly,
+		"anchor_plate_collision_disabled_during_pump": true}
+
+# For every half-swing, the BEST release the player could have taken in it.
+# Every tick of the half is a candidate in principle; measuring all ~200 costs
+# 200 free flights, so ticks are RANKED by a cheap ballistic upper bound —
+# (A.y - y) + vy^2/2g, which ignores damping and can therefore only OVERestimate
+# — and the top PUMP_CANDIDATES are then MEASURED. The heuristic only chooses
+# which ticks get simulated; every number reported is the engine's.
+func _pump_release_curve(run: Dictionary, halves: int) -> Array:
+	var A: Vector2 = run["anchor"]
+	var rows: Array = run["rows"]
+	var g := float(ProjectSettings.get_setting("physics/2d/default_gravity"))
+	var flight := int(round(SWING_FLIGHT_S / dt))
+	var res := []
+	for h in range(halves):
+		var mine := []
+		for i in rows.size():
+			if int(rows[i][3]) == h:
+				mine.append(i)
+		if mine.is_empty():
+			res.append({"half": h + 1, "n": 0,
+				"height_gain_above_anchor_px": null, "carry_from_anchor_px": null})
+			continue
+		var scored := []
+		for i in mine:
+			var p: Vector2 = rows[i][1]
+			var v: Vector2 = rows[i][2]
+			var bound: float = (A.y - p.y) + ((v.y * v.y / (2.0 * g)) if v.y < 0.0 else 0.0)
+			scored.append([bound, i])
+		scored.sort_custom(func(a, b): return float(a[0]) > float(b[0]))
+		var best_gain := -1.0e30
+		var best_carry := 0.0
+		var best_i := -1
+		var best_tick := 0
+		var best_ang := 0.0
+		var n := 0
+		for e in scored:
+			if n >= PUMP_CANDIDATES:
+				break
+			n += 1
+			var i := int(e[1])
+			var p: Vector2 = rows[i][1]
+			var v: Vector2 = rows[i][2]
+			# THE CANDIDATE PASS STOPS AT THE APEX. Height gain is decided there and
+			# nothing after it can raise the apex, so following each candidate for the
+			# full flight would quadruple the cost of the sweep to measure nothing.
+			var f := await _free_flight(p, v, flight, true)
+			var gain: float = A.y - float(f["apex_y"])
+			if gain > best_gain:
+				best_gain = gain
+				best_i = i
+				best_tick = int(rows[i][0])
+				best_ang = rad_to_deg(atan2(p.x - A.x, p.y - A.y))
+		# ...and the WINNER is then re-flown for the whole window, because carry is a
+		# whole-flight quantity and keeps growing after the apex.
+		if best_i >= 0:
+			var pb: Vector2 = rows[best_i][1]
+			var vb: Vector2 = rows[best_i][2]
+			var fb := await _free_flight(pb, vb, flight, false)
+			best_carry = absf((pb.x - A.x) + float(fb["dx_px"]))
+		res.append({
+			"half": h + 1, "n": n,
+			"height_gain_above_anchor_px": best_gain,
+			"height_gain_above_anchor_cells": best_gain / cell_px,
+			"carry_from_anchor_px": best_carry,
+			"carry_from_anchor_cells": best_carry / cell_px,
+			"release_tick": best_tick,
+			"release_angle_deg": best_ang,
+			"arc_amplitude_deg": run["half_angle_deg"][h],
+			"peak_speed_px_s": run["half_speed_px_s"][h],
+		})
+	return res
+
+func _t1_swing() -> void:
+	_t1_say("swing envelope — rope length x grab angle, released from rest")
+	# ---------- (a) the undriven envelope: grab, swing, let go ----------
+	var rows := []
+	for L in pend_lens:
+		for deg in SWING_ANGLES:
+			await _drain_ccd()
+			var c := await _envelope_case(L, float(deg), SWING_RELEASES)
+			# THE PER-RELEASE ROWS ARE KEPT FOR ONE REPRESENTATIVE CELL ONLY — the
+			# longest rope at the middle grab angle — so a questioned envelope number
+			# can be audited release by release without re-running the sweep, and the
+			# other eleven cells do not each carry six sub-tables nobody reads.
+			if not (absf(float(L) - float(pend_lens[pend_lens.size() - 1])) < 0.01 and absf(float(deg) - 60.0) < 0.01):
+				c.erase("samples")
+			rows.append(c)
+			_t1_say("  rope %6.2f px  grab %4.1f deg -> gain %+7.2f px (%+5.2f cells)  carry %7.2f px (%5.2f cells)"
+				% [L, float(deg), float(c["max_height_gain_above_anchor_px"]),
+					float(c["max_height_gain_above_anchor_cells"]),
+					float(c["max_carry_from_anchor_px"]),
+					float(c["max_carry_from_anchor_cells"])])
+	t1["swing_envelope"] = _mm({
+		"rope_lengths_px": pend_lens,
+		"grab_angles_deg": SWING_ANGLES,
+		"releases_per_half_swing": SWING_RELEASES,
+		"flight_s": SWING_FLIGHT_S,
+		"by_rope_and_angle": rows,
+	}, "L, cells, deg",
+	"M17, RE-AIMED FOR L61's RIGID ROPE. The reel sweep and the two-branch radial mode that used to be M17 measured the spring and are deleted, not ported. Fixture as M7: a ceiling plate's bottom face is the anchor plane, the frog is teleported to anchor + L*(sin d, cos d), aim_override is the anchor, `fire` is pressed and HELD, grab_len is forced to exactly L and the body re-placed AT REST at that angle. The first half-swing is then divided into %d release ticks and EACH IS A FRESH RIG, so the samples are independent rather than one trajectory read at different times. After release the body flies free for %.1f s and the reachable set is recorded in the ANCHOR's frame: height gain = anchor.y - apex.y (positive = the apex ended up ABOVE the anchor) and carry = max |x - anchor.x| over the flight. THE SCOPE IS EXPLICIT: these rows are a grab taken FROM REST and NOT PUMPED, i.e. the LOWER edge of the envelope. `pumped` below is the same fixture driven with L59(a)'s tangential air control." % [SWING_RELEASES, SWING_FLIGHT_S])
+
+	# ---------- (b) the pumped envelope: the same grab, driven ----------
+	_t1_say("swing envelope — PUMPED (L59a tangential air control), %d half-swings" % PUMP_HALVES)
+	var prows := []
+	for L in pend_lens:
+		var run := await _pump_swing(L, 30.0, PUMP_HALVES)
+		if run.has("error"):
+			prows.append({"rope_px": L, "error": run["error"]})
+			continue
+		var curve := await _pump_release_curve(run, PUMP_HALVES)
+		var best_gain := -1.0e30
+		var best_carry := 0.0
+		var best_half := 0
+		for e in curve:
+			if e["height_gain_above_anchor_px"] == null:
+				continue
+			best_carry = maxf(best_carry, float(e["carry_from_anchor_px"]))
+			if float(e["height_gain_above_anchor_px"]) > best_gain:
+				best_gain = float(e["height_gain_above_anchor_px"])
+				best_half = int(e["half"])
+		prows.append({
+			"rope_px": L, "rope_cells": L / cell_px, "start_deg": 30.0,
+			"halves_done": run["halves_done"], "ticks": run["ticks"],
+			"max_rope_len_px": run["max_rope_len_px"],
+			"rope_overshoot_px": float(run["max_rope_len_px"]) - L,
+			"arc_amplitude_deg": run["half_angle_deg"],
+			"best_height_gain_above_anchor_px": best_gain,
+			"best_height_gain_above_anchor_cells": best_gain / cell_px,
+			"best_height_gain_at_half": best_half,
+			"best_carry_from_anchor_px": best_carry,
+			"best_carry_from_anchor_cells": best_carry / cell_px,
+			"by_half": curve,
+			"anomaly": run["anomaly"],
+		})
+		_t1_say("  rope %6.2f px pumped -> gain %+7.2f px (%+5.2f cells) at H%d, carry %7.2f px (%5.2f cells), arc %s deg"
+			% [L, best_gain, best_gain / cell_px, best_half, best_carry,
+				best_carry / cell_px, str(run["half_angle_deg"])])
+	t1["swing_envelope_pumped"] = _mm({
+		"halves": PUMP_HALVES,
+		"start_deg": 30.0,
+		"candidates_measured_per_half": PUMP_CANDIDATES,
+		"by_rope": prows,
+	}, "L, cells, deg",
+	"THE SAME FIXTURE, DRIVEN. Grab from rest at 30 deg, then hold one horizontal direction through each arc and flip at the extreme — the in-phase pump, which under L59(a) is sign(tangent.x * v_t). No force is applied by the harness and no state is written mid-swing; only `move_left` / `move_right` are pressed, on physics-tick boundaries. Half-swings are counted by sign changes of the tangential velocity, armed at |v_t| > %.0f px/s so the arc has to really move. For each half-swing every tick is a candidate release; they are RANKED by a ballistic upper bound (anchor.y - y) + vy^2/2g, which ignores damping and so can only OVERestimate, and the top %d are then MEASURED by replaying the release state in an empty lane. The candidate flights stop at the apex, because nothing past the apex can raise it; the winner is then re-flown for the whole 2 s window, because carry keeps growing after the apex. Every number reported is the engine's, never the bound's. `rope_overshoot_px` is a self-check on L61's constraint: a rigid rope must never exceed grab_len. ONE FIXTURE INTERVENTION, DECLARED (and shared with every rope probe here — see _rig_rope): the anchor plate's collision is disabled the moment the grip exists. The plate is a rigging device — a real `fire` needs a surface to stick to — but it is 1153 px wide, so an arc that goes past 90 degrees, which is what pumping is FOR, would hit the slab and this table would report the fixture's ceiling instead of the rope's envelope. The grip is still taken against the real surface and `player.anchor` is never written." % [PUMP_FLIP_ARM, PUMP_CANDIDATES])
+
+
+	# RECOVERY BLEED — what a grip taken at speed costs, and L61 CHANGED THE
+	# MECHANISM, NOT JUST THE NUMBER.
+	#
+	# The spring absorbed a fast entry over a radial ring-down that lasted a
+	# t_ring. The rigid rope cancels the radial component of the velocity on the
+	# ONE tick the rope comes taut and keeps the tangential component in full, so
+	# the bleed is a geometric projection, |v| -> |v . tangent|, complete in a tick.
+	#
+	# THE PROBE HAS TO ENTER SLACK TO SEE IT. The first version of this rework
+	# placed the body already ON the circle and read `entry_speed` after one step —
+	# by which time the constraint had ALREADY fired, so the reported entry was the
+	# post-projection speed, the "first tick bleed" read ~0, and the headline number
+	# was really "speed lost climbing the arc over 0.6 s". So the body now starts
+	# INSIDE the circle, falling, and the taut tick is FOUND (the one tick with the
+	# largest speed drop) rather than assumed.
+	#
+	# ONE REAL-GAME EFFECT IS DELIBERATELY LEFT IN: an entry above MOVE.v_term is
+	# cut to it by L16's clamp the moment the grip exists, because `diving` is false
+	# while attached. That is what the game does to a dive-speed recovery grab, so
+	# the 1800 px/s row is expected to behave like a 1200 px/s one and the artifact
+	# records both the requested and the pre-taut speed to make that visible.
 	_t1_say("high-speed attach — speed bled")
 	var bleed := []
 	for entry in [300.0, 600.0, 900.0, 1200.0, 1800.0]:
@@ -2732,28 +2911,56 @@ func _t1_reel() -> void:
 		var Lr := 200.0 * US
 		player.grab_len = Lr
 		player.rest_len = Lr
-		player.reel_manual = true
-		# enter the grip moving straight down at `entry`, rope taut and level-ish
-		_teleport(A3 + Vector2(Lr * 0.7, Lr * 0.7), Vector2(0.0, entry))
-		await physics_frame
-		player.grab_len = player.global_position.distance_to(A3)
-		player.rest_len = player.grab_len
-		var v_in: float = player.linear_velocity.length()
-		var v_min := v_in
+		# start INSIDE the circle (slack rope) at 45 deg, moving straight DOWN, so
+		# the rope comes taut during the probe instead of before it
+		var slack := Lr - 24.0 * US
+		_teleport(A3 + Vector2(slack * 0.7071, slack * 0.7071), Vector2(0.0, entry))
+		var v_req: float = float(entry)
+		var pre_pos: Vector2 = player.global_position
+		var v_pre := NAN          # speed on the tick before the rope came taut
+		var v_post := NAN         # ...and on the tick it did
+		var v_tan_pred := NAN     # |v_pre . tangent| at the pre-taut pose
+		var taut_tick := -1
+		var drop_max := 0.0
+		var v_min := 1.0e30
 		var v_at := []
-		for i in 87:                # 0.6 s, past t_ring
+		for i in 87:                # 0.6 s
+			var p_before: Vector2 = player.global_position
+			var v_before: float = player.linear_velocity.length()
+			var vv_before: Vector2 = player.linear_velocity
 			await physics_frame
-			player.reel_manual = true
 			var s: float = player.linear_velocity.length()
+			# THE TAUT TICK IS THE LARGEST SINGLE-TICK SPEED DROP. Gravity and
+			# damping move |v| by well under 4 px/s per tick here, so the projection
+			# is unambiguous; taking a max rather than a threshold means the probe
+			# does not have to be told when the rope arrives.
+			if v_before - s > drop_max:
+				drop_max = v_before - s
+				taut_tick = i + 1
+				v_pre = v_before
+				v_post = s
+				pre_pos = p_before
+				var rope_pre: Vector2 = p_before - A3
+				v_tan_pred = absf(vv_before.dot(rope_pre.orthogonal().normalized()))
 			v_min = minf(v_min, s)
 			if i in [14, 28, 57, 86]:
 				v_at.append([i + 1, snappedf(s, 0.0001)])
 		_all_up()
-		bleed.append({"entry_speed_px_s": v_in, "min_speed_px_s": v_min,
-			"bled_px_s": v_in - v_min, "bled_pct": 100.0 * (v_in - v_min) / v_in,
+		bleed.append({
+			"requested_entry_px_s": v_req,
+			"clamped_by_L16_to_px_s": minf(v_req, float(player.MOVE.v_term)),
+			"speed_before_taut_px_s": v_pre,
+			"speed_after_taut_px_s": v_post,
+			"bled_on_the_taut_tick_px_s": v_pre - v_post,
+			"bled_pct": (100.0 * (v_pre - v_post) / v_pre) if v_pre > 0.0 else null,
+			"taut_tick": taut_tick,
+			"rope_angle_at_taut_deg": rad_to_deg(atan2(pre_pos.x - A3.x, pre_pos.y - A3.y)),
+			"tangential_share_predicted_px_s": v_tan_pred,
+			"measured_minus_prediction_px_s": v_post - v_tan_pred,
+			"min_speed_over_window_px_s": v_min,
 			"speed_at_tick": v_at})
 	t1["recovery_bleed"] = _mm(bleed, "L·T⁻¹",
-	"how much speed a grip taken at speed costs, which is `recovery_bleed_px_s`. The frog is placed on a 76.9 px rope at 45 degrees off straight-down moving straight DOWN at the entry speed, grab_len and rest_len are pinned to the exact separation at that instant (so the grip is taut and neither slack nor pre-stretched), and |v| is sampled for 87 ticks = 0.60 s, past the measured t_ring. `bled` is entry speed minus the minimum speed over that window. NOTE THE SCOPE: T1 step 7's tension-curve pay-out is NOT implemented in the shipped Player.gd, so this is what the CURRENT rope does to a fast entry, not what L19's recovery grab is specified to do.")
+	"what a grip taken at speed costs. Rigged as M7 on a 76.9 px rope, then the body is placed INSIDE the circle (24 px of slack) at 45 degrees off straight-down, moving straight DOWN at the requested entry speed, and |v| is sampled every tick for 87 ticks = 0.60 s. THE ROPE THEREFORE COMES TAUT DURING THE PROBE, which is the whole point: L61's constraint cancels the radial component on that ONE tick and keeps the tangential component in full, so the bleed is a geometric projection and is over in a tick. The taut tick is FOUND, not assumed — it is the tick with the largest single-tick speed drop, which is unambiguous because gravity and damping move |v| by under 4 px/s per tick on this fixture. `tangential_share_predicted_px_s` is |v . tangent| computed from the PRE-TAUT velocity and the PRE-TAUT rope direction, and `measured_minus_prediction_px_s` is the residual — a cross-check on the constraint, not a result. L16 IS LEFT IN: while attached, `diving` is false, so an entry above MOVE.v_term is cut to it by the clamp the moment the grip exists; that is what the game does to a dive-speed recovery grab, and both the requested and the pre-taut speeds are recorded so it is visible rather than hidden.")
 
 # --------------------------------------------------- T1 · coyote and buffer
 
@@ -2965,12 +3172,10 @@ func _t1_economy() -> void:
 		player.grab_len = 60.0
 		player.rest_len = 60.0
 		player.attach_t = 0.0
-		player.reel_manual = true
 		player.has_tongue = false
 		var broke := -1
 		for i in 400:
 			await physics_frame
-			player.reel_manual = true
 			if not player.attached:
 				broke = i + 1
 				break
@@ -2992,13 +3197,11 @@ func _t1_economy() -> void:
 		player.grab_len = player.MAX_LEN - 4.0
 		player.rest_len = 140.0
 		player.attach_t = 0.0
-		player.reel_manual = true
 		player.has_tongue = false
 		var broke := -1
 		var grab_at_break := NAN
 		for i in 400:
 			await physics_frame
-			player.reel_manual = true
 			if not player.attached:
 				broke = i + 1
 				grab_at_break = player.grab_len
@@ -3064,16 +3267,21 @@ func _t1_identities() -> void:
 				await physics_frame
 			got = await _rig_rope(L, 30.0)
 		if not got:
-			rows.append({"rest_len_px": L, "error": "attach failed after one retry"})
+			# PRE-EXISTING AND REPRODUCIBLE: the shortest rope has never rigged in
+			# THIS probe (it rigs fine in the swing envelope), and it did not rig in
+			# the spring-era run either. The row is kept as an error rather than
+			# dropped, so the gap is visible instead of looking like a shorter table.
+			rows.append({"rope_px": L, "rope_cells": L / cell_px,
+				"error": "attach failed after one retry"})
 			continue
-		var s := await _swing(L, int(round(9.0 / dt)), true)
+		var s := await _swing(L, int(round(9.0 / dt)))
 		var p := _period_of(s)
 		_all_up()
-		rows.append({"rest_len_px": L, "rest_len_cells": L / cell_px,
+		rows.append({"rope_px": L, "rope_cells": L / cell_px,
 			"period_mean_s": p["period_mean_s"], "periods_s": p["periods_s"],
 			"zeta_log_decrement": p["zeta_log_decrement"]})
 	t1["pendulum_identity"] = _mm(rows, "T",
-	"M7's held-length pendulum, re-run verbatim after T1 so the third free-flight identity is a measurement and not an argument. Same fixture, same 30 degree start, same 9 s, same sub-tick zero-crossing period. Nothing in this probe touches `reel_in`/`reel_out` or `dive`, which is exactly why the period is expected to be bit-identical to the pre-T1 post-rescale run.")
+	"M7's pendulum, re-run so the free-flight identity is a measurement and not an argument. Same fixture, same 30 degree start, same 9 s, same sub-tick zero-crossing period. L61 MADE THIS A REAL PENDULUM: the rope is inextensible at grab_len, so the period is the geometry's and the decay is MOVE.damp_effective's alone. The spring-era regime flag is gone — there is only one length and only one regime.")
 
 # ------------------------------------------------------------ T1 · the run
 
@@ -3118,8 +3326,8 @@ func _t1_run() -> void:
 		await _t1_tongue_law()
 	if _want("mantle"):
 		await _t1_mantle()
-	if _want("reel"):
-		await _t1_reel()
+	if _want("swing"):
+		await _t1_swing()
 	if _want("windows"):
 		await _t1_windows()
 	if _want("economy"):
@@ -3155,14 +3363,23 @@ func _v(key: String):
 		return null
 	return t1[key]["value"]
 
-# one branch of the two-branch radial measurement, by name
-func _branch(rows, name: String):
+# The best (largest) value of `key` over a table of envelope rows, and the row
+# that produced it. Replaces the spring era's `_branch`, which picked one of the
+# two stiffness branches of a rope that no longer has any stiffness.
+func _swing_best(rows, key: String) -> Dictionary:
 	if rows == null or typeof(rows) != TYPE_ARRAY:
-		return null
+		return {"value": null, "row": null}
+	var best = null
+	var best_row = null
 	for r in (rows as Array):
-		if str((r as Dictionary).get("branch", "")) == name:
-			return r
-	return null
+		var d := r as Dictionary
+		if not d.has(key) or d[key] == null:
+			continue
+		var v := float(d[key])
+		if best == null or v > float(best):
+			best = v
+			best_row = d
+	return {"value": best, "row": best_row}
 
 func _num(d, key: String, fallback = null):
 	if d == null or typeof(d) != TYPE_DICTIONARY or not (d as Dictionary).has(key):
@@ -3176,9 +3393,12 @@ func _num(d, key: String, fallback = null):
 func _constants_snapshot() -> Dictionary:
 	var M = player.MOVE
 	return {
+		# L61/L62: CONTRACT_SPEED, PULL_FACTOR, CAP_STIFFEN, SPRING_K and DAMP were
+		# DELETED with the spring and the reel. They are not snapshotted as nulls —
+		# a null reads as "the measurement failed", and these are not measurements
+		# that failed, they are constants that no longer exist.
 		"MAX_LEN": player.MAX_LEN, "TONGUE_SPEED": player.TONGUE_SPEED,
-		"CONTRACT_SPEED": player.CONTRACT_SPEED, "PULL_FACTOR": player.PULL_FACTOR,
-		"CAP_STIFFEN": player.CAP_STIFFEN, "SPRING_K": player.SPRING_K, "DAMP": player.DAMP,
+		"rope_model": "rigid_inextensible_L61",
 		"BODY_RADIUS": player.BODY_RADIUS, "CHAMFER": player.CHAMFER,
 		"JUMP_IMPULSE": player.JUMP_IMPULSE, "JUMP_DIR": player.JUMP_DIR,
 		"JUMP_HSPEED_MAX": player.JUMP_HSPEED_MAX,
@@ -3189,7 +3409,7 @@ func _constants_snapshot() -> Dictionary:
 		"jump_cut": M.jump_cut, "coyote_ticks": M.coyote_ticks, "buffer_ticks": M.buffer_ticks,
 		"v_term": M.v_term, "v_term_dive": M.v_term_dive,
 		"dive_gravity_scale": M.dive_gravity_scale,
-		"rest_len_min": M.rest_len_min, "l_lag": M.l_lag,
+		"mantle_taut_slop": M.mantle_taut_slop,
 		"mantle_w_band": M.mantle_w_band, "mantle_h_up": M.mantle_h_up,
 		"mantle_h_down": M.mantle_h_down, "v_mantle_max": M.v_mantle_max,
 		"mantle_clear_cells": M.mantle_clear_cells,
@@ -3263,10 +3483,10 @@ func _t1_emit_contract() -> void:
 	var dx5: Array = _v("reach_dx_by_apex_fraction") if _v("reach_dx_by_apex_fraction") != null else []
 	var term = _v("terminal")
 	var mant = _v("mantle")
-	var reel = _v("reel")
-	var radial_rows = _v("rope_radial_mode")
-	var radial = _branch(radial_rows, "spring_k")      # the branch the plan's omega_r/zeta_r/t_ring describe
-	var radial_cap = _branch(radial_rows, "cap_stiffen")
+	# L61/L62: `reel` and `rope_radial_mode` no longer exist. `swing_envelope` and
+	# `swing_envelope_pumped` are what the rigid rope publishes in their place.
+	var swing = _v("swing_envelope")
+	var swing_p = _v("swing_envelope_pumped")
 	var wins = _v("coyote_and_buffer")
 	var bleed: Array = _v("recovery_bleed") if _v("recovery_bleed") != null else []
 	var fallc = _v("fall_curve")
@@ -3300,9 +3520,16 @@ func _t1_emit_contract() -> void:
 	for r in gap_rows:
 		jmax_cells.append(r["gap_cells"])
 
+	# `bled_px_s` (spring era: speed lost over the whole 0.6 s ring-down) became
+	# `bled_on_the_taut_tick_px_s` under L61, because the rigid rope's bleed is a
+	# one-tick projection and there is no ring-down to integrate over. The old key
+	# is still read so a spring-era raw file can still be re-emitted by `--doc`.
 	var max_bleed := 0.0
 	for b in bleed:
-		max_bleed = maxf(max_bleed, float(b["bled_px_s"]))
+		var v = (b as Dictionary).get("bled_on_the_taut_tick_px_s",
+			(b as Dictionary).get("bled_px_s"))
+		if v != null:
+			max_bleed = maxf(max_bleed, float(v))
 
 	var SAFE := 0.85
 	var SAFE_MAX := 1.20
@@ -3318,7 +3545,13 @@ func _t1_emit_contract() -> void:
 	var contract := {
 		"schema_version": 1,
 		"_readme": [
-			"T1 MOVESET FREEZE — the machine contract for the seven verbs of L12.",
+			"T1 MOVESET FREEZE — the machine contract for the SIX verbs of L12,",
+			"as amended by L61 (the tongue is a RIGID, inextensible rope) and L62",
+			"(reeling is cut). Every rope number here was re-measured against that",
+			"rope; nothing was carried over from the spring, and the spring-era keys",
+			"(v_reel, l_min, l_lag, l_sag, t_ring, omega_r, zeta_r, reel_range) are",
+			"DELETED rather than nulled, because they are not measurements that",
+			"failed — they are quantities that no longer exist.",
 			"EVERY NUMBER IN `constants`, `envelope_*` AND `measurements` CAME OFF THE ENGINE.",
 			"Produced by `tools/measure_baseline.gd --t1` booting the real Main.tscn and",
 			"driving Input on physics-tick boundaries; nothing here is transcribed, fitted",
@@ -3368,7 +3601,8 @@ func _t1_emit_contract() -> void:
 			"capture_r_scale": 1.0,
 		},
 		"verbs": ["run", "variable_jump", "air_strafe", "dive_fast_fall",
-			"tongue_fire_attach", "rope_reel_in_pay_out", "mantle"],
+			"tongue_fire_attach", "mantle"],
+		"verbs_cut": {"rope_reel_in_pay_out": "L62 cut the reel; the rope is rigid (L61) and has no length the player can drive. The moveset is SIX verbs."},
 		"swing_transfer": {
 			"status": "CUT",
 			"ruling": "L12 amended 2026-08-12: swing-transfer re-aim is cut. One fire per airtime, no exceptions.",
@@ -3396,31 +3630,47 @@ func _t1_emit_contract() -> void:
 			"provenance": {"metric": "T1 gap sweep (M5/M20 fixture, full hold)",
 				"fit": "1 px lane bisection", "status": "measured"},
 		},
+		# L61 REPLACED `rope_radial` WITH `rope_rigid`. The old form described a
+		# spring the player could reel: it published v_reel, l_min, l_lag, l_sag,
+		# omega_r, zeta_r and t_ring. Not one of those quantities exists in
+		# Player.gd any more, so they are DELETED from the contract rather than
+		# carried forward as nulls. What an inextensible rope has instead is a
+		# fixed length and a reachable set on release, and that is what this
+		# publishes — in CELLS as well as px, because cells get painted.
 		"envelope_tongue": {
-			"form": "rope_radial",
+			"form": "rope_rigid",
 			"params": {
 				"reach_px": float(K["MAX_LEN"]),
 				"reach_cells": float(K["MAX_LEN"]) / CELL,
 				"tongue_speed_px_s": float(K["TONGUE_SPEED"]),
-				"v_reel_px_s": float(K["CONTRACT_SPEED"]),
-				"l_min_px": float(K["rest_len_min"]),
-				"l_lag_px_constant": float(K["l_lag"]),
-				"l_lag_px_measured": _num(reel, "l_lag_measured_px"),
-				"l_sag_px_measured": _num(reel, "l_sag_static_px"),
-				"radial_branch_cap_stiffen": radial_cap,
-				"r_lo_px_measured": _num(reel, "body_r_at_floor_px"),
-				"r_hi_px_measured": _num(reel, "body_r_at_ceiling_px"),
-				"reel_range_px": _num(reel, "reel_range_px"),
-				"omega_r_rad_s": _num(radial, "omega_r_rad_s"),
-				"zeta_r": _num(radial, "zeta_r"),
-				"t_ring_s": _num(radial, "t_ring_s"),
+				"rope_model": "inextensible at grab_len; the length is set at the grab and never changes while attached (Player._integrate_forces)",
+				"rope_lengths_sampled_px": _num(swing, "rope_lengths_px"),
+				"grab_angles_sampled_deg": _num(swing, "grab_angles_deg"),
+				"from_rest": {
+					"max_height_gain_above_anchor_px": _swing_best(_num(swing, "by_rope_and_angle"), "max_height_gain_above_anchor_px")["value"],
+					"max_height_gain_above_anchor_cells": _swing_best(_num(swing, "by_rope_and_angle"), "max_height_gain_above_anchor_cells")["value"],
+					"max_carry_from_anchor_px": _swing_best(_num(swing, "by_rope_and_angle"), "max_carry_from_anchor_px")["value"],
+					"max_carry_from_anchor_cells": _swing_best(_num(swing, "by_rope_and_angle"), "max_carry_from_anchor_cells")["value"],
+					"best_row": _swing_best(_num(swing, "by_rope_and_angle"), "max_height_gain_above_anchor_px")["row"],
+					"table": _num(swing, "by_rope_and_angle"),
+				},
+				"pumped": {
+					"halves": _num(swing_p, "halves"),
+					"max_height_gain_above_anchor_px": _swing_best(_num(swing_p, "by_rope"), "best_height_gain_above_anchor_px")["value"],
+					"max_height_gain_above_anchor_cells": _swing_best(_num(swing_p, "by_rope"), "best_height_gain_above_anchor_cells")["value"],
+					"max_carry_from_anchor_px": _swing_best(_num(swing_p, "by_rope"), "best_carry_from_anchor_px")["value"],
+					"max_carry_from_anchor_cells": _swing_best(_num(swing_p, "by_rope"), "best_carry_from_anchor_cells")["value"],
+					"best_row": _swing_best(_num(swing_p, "by_rope"), "best_height_gain_above_anchor_px")["row"],
+					"table": _num(swing_p, "by_rope"),
+				},
 				"R_reach_closed_form": "reach*(S^2-V^2) / (S*[sqrt(S^2-V^2+V^2 cos^2 t) - V cos t]), theta off straight-down",
 			},
 			"safety": SAFE, "los_required": true, "wind_term": "none",
 			"headroom_cells": 1.875,
-			"domain": {"requires": "attached, |v_radial| <= v_reel, quasi-static",
-				"invalid": "the first t_ring after attach"},
-			"provenance": {"metric": "T1 reel sweep (M17)", "fit": "held-key steady state",
+			"domain": {"requires": "attached, rope taut (|body-anchor| = grab_len)",
+				"invalid": "inside the circle, where the rope is slack and the body is in free fall"},
+			"provenance": {"metric": "T1 swing envelope (M17, rigid rope)",
+				"fit": "release-tick sweep, each release a fresh rig",
 				"status": "measured"},
 		},
 		# L60 items 3 and 4, published as first-class contract objects because §4.5.1
@@ -3535,7 +3785,7 @@ func _t1_emit_contract() -> void:
 			},
 			"safety": SAFE, "los_required": true, "wind_term": "none",
 			"headroom_cells": 1.875,
-			"domain": {"requires": "attached, inside rope_radial's annulus, tension positive",
+			"domain": {"requires": "attached, rope taut within MOVE.mantle_taut_slop of grab_len",
 				"invalid": "above v_mantle_max"},
 			"provenance": {"metric": "M16 (this run)", "fit": "1 px / 1 px-per-s bisection of the live verb",
 				"status": "measured"},
@@ -3564,7 +3814,7 @@ func _t1_emit_contract() -> void:
 			"_blocker": "ci/verify.ps1 -Full must refuse the freeze tag while this reads \"estimate\" (§4.3.2c). The pendulum PERIOD at fixed rope length is measured and lives in `params.period_at_fixed_length_s`; the WITNESS TABLE is not.",
 		},
 		"envelope_recovery_save": {
-			"form": "ballistic_arc o rope_radial o pendulum_chord",
+			"form": "ballistic_arc o rope_rigid o pendulum_chord",
 			"params": {
 				"recovery_bleed_px_s": max_bleed,
 				"bleed_by_entry_speed": bleed,
@@ -3597,13 +3847,15 @@ func _t1_emit_contract() -> void:
 		"reach_dx_rise_apex_fractions": [-1.0, -0.5, 0.0, 0.5, 1.0],
 		"jmax_cells": jmax_cells,
 		"jmax_steered_cells": _num(_v("gap_steered"), "gap_cells"),
-		"reel_range_px": _num(reel, "reel_range_px"),
-		"v_reel_px_s": float(K["CONTRACT_SPEED"]),
-		"l_lag_px": _num(reel, "l_lag_measured_px"),
-		"l_sag_px": _num(reel, "l_sag_static_px"),
-		"t_ring_s": _num(radial, "t_ring_s"),
-		"omega_r_rad_s": _num(radial, "omega_r_rad_s"),
-		"zeta_r": _num(radial, "zeta_r"),
+		# ---- THE SWING, L61's rigid rope. `reel_range_px`, `v_reel_px_s`,
+		# `l_lag_px`, `l_sag_px`, `t_ring_s`, `omega_r_rad_s` and `zeta_r` are
+		# DELETED: every one of them was a property of the spring or of the reel,
+		# and both are gone. These four are what a level designer plans with.
+		"swing_gain_cells_from_rest": _swing_best(_num(swing, "by_rope_and_angle"), "max_height_gain_above_anchor_cells")["value"],
+		"swing_carry_cells_from_rest": _swing_best(_num(swing, "by_rope_and_angle"), "max_carry_from_anchor_cells")["value"],
+		"swing_gain_cells_pumped": _swing_best(_num(swing_p, "by_rope"), "best_height_gain_above_anchor_cells")["value"],
+		"swing_carry_cells_pumped": _swing_best(_num(swing_p, "by_rope"), "best_carry_from_anchor_cells")["value"],
+		"pendulum_period_s_by_rope": _v("pendulum_identity"),
 		"mantle_band_px": {
 			"w": w_band,
 			"w_seed": float(K["mantle_w_band"]),
@@ -3685,7 +3937,7 @@ func _render_moveset_doc() -> void:
 	var m: Dictionary = j["measurements"]
 	var L := []
 
-	L.append("# MOVESET — the seven verbs, measured")
+	L.append("# MOVESET — the six verbs, measured")
 	L.append("")
 	L.append("**GENERATED FILE. Do not hand-edit.** Every number below is rendered from")
 	L.append("`tests/targets/moveset.json` by `tools/measure_baseline.gd --t1`, which reads")
@@ -3715,13 +3967,22 @@ func _render_moveset_doc() -> void:
 	L.append("")
 	L.append("---")
 	L.append("")
-	L.append("## 1. The seven verbs (L12, amended 2026-08-12)")
+	L.append("## 1. The verbs (L12, amended 2026-08-12 and by L61/L62)")
 	L.append("")
 	for i in (j["verbs"] as Array).size():
 		L.append("%d. `%s`" % [i + 1, str((j["verbs"] as Array)[i])])
 	L.append("")
 	L.append("**Swing-transfer is CUT.** %s" % str((j["swing_transfer"] as Dictionary)["ruling"]))
 	L.append("%s" % str((j["swing_transfer"] as Dictionary)["consequence"]))
+	L.append("")
+	if j.has("verbs_cut"):
+		for k in (j["verbs_cut"] as Dictionary).keys():
+			L.append("**`%s` is CUT.** %s" % [str(k), str((j["verbs_cut"] as Dictionary)[k])])
+		L.append("")
+	L.append("**The rope is RIGID (L61).** It is inextensible at the length it grabbed")
+	L.append("at, and that length never changes while you are attached. There is no")
+	L.append("spring, no stiffness, no radial ring-down and no sag, so every number this")
+	L.append("document used to publish about those things is gone rather than restated.")
 	L.append("")
 	L.append("<!-- BEGIN GENERATED: moveset -->")
 	L.append("")
@@ -3742,12 +4003,13 @@ func _render_moveset_doc() -> void:
 	_row_md(L, "terminal_px_s", c.get("terminal_px_s"), "px/s")
 	_row_md(L, "dive_terminal_px_s", c.get("dive_terminal_px_s"), "px/s")
 	_row_md(L, "dive_gravity_scale", c.get("dive_gravity_scale"), "—")
-	_row_md(L, "reel_range_px", c.get("reel_range_px"), "px")
-	_row_md(L, "v_reel_px_s", c.get("v_reel_px_s"), "px/s")
-	_row_md(L, "l_lag_px", c.get("l_lag_px"), "px")
-	_row_md(L, "t_ring_s", c.get("t_ring_s"), "s")
-	_row_md(L, "omega_r_rad_s", c.get("omega_r_rad_s"), "rad/s")
-	_row_md(L, "zeta_r", c.get("zeta_r"), "—")
+	# THE SWING, on a RIGID rope (L61). `reel_range_px`, `v_reel_px_s`, `l_lag_px`,
+	# `t_ring_s`, `omega_r_rad_s` and `zeta_r` used to be printed here; every one of
+	# them described the spring or the reel and both are deleted.
+	_row_md(L, "swing_gain_cells_from_rest", c.get("swing_gain_cells_from_rest"), "cells")
+	_row_md(L, "swing_carry_cells_from_rest", c.get("swing_carry_cells_from_rest"), "cells")
+	_row_md(L, "swing_gain_cells_pumped", c.get("swing_gain_cells_pumped"), "cells")
+	_row_md(L, "swing_carry_cells_pumped", c.get("swing_carry_cells_pumped"), "cells")
 	_row_md(L, "v_mantle_max_px_s", c.get("v_mantle_max_px_s"), "px/s")
 	_row_md(L, "max_rise_cells", c.get("max_rise_cells"), "cells")
 	_row_md(L, "mantle_clear_cells", c.get("mantle_clear_cells"), "cells")
@@ -3915,17 +4177,24 @@ func _render_moveset_doc() -> void:
 		L.append("Effective damping **k = %s**; natural terminal g/k = **%s px/s** (derived, the only derived number here)." % [
 			_f(fc.get("k_damp_effective")), _f(fc.get("natural_terminal_g_over_k_px_s"))])
 		L.append("")
-		L.append("| Drop (m) | t, normal (s) | t, dive (s) | vy at that depth, normal (px/s) | vy, dive (px/s) | Steer available, normal (m) |")
-		L.append("|---|---|---|---|---|---|")
+		# CELLS ARE IN THIS TABLE because cells are what gets painted: a drop is
+		# authored as a number of rows in the Terrains brush, not as metres.
+		L.append("| Drop (m) | Drop (cells) | t, normal (s) | t, dive (s) | vy at that depth, normal (px/s) | vy, dive (px/s) | Steer available, normal (m) | Steer (cells) |")
+		L.append("|---|---|---|---|---|---|---|---|")
 		var xr_m = c.get("x_steer_rate_m_s")
 		var xo_m = c.get("x_steer_offset_m")
+		var pxm: float = float(c.get("px_per_m")) if c.get("px_per_m") != null else 40.0
+		var cellpx: float = float(c.get("cell_px")) if c.get("cell_px") != null else 16.0
 		for r in (fc["drop_table"] as Array):
 			var steer = null
+			var steer_cells = null
 			if xr_m != null and xo_m != null:
 				steer = float(xr_m) * float(r.get("t_normal_s")) - float(xo_m)
-			L.append("| %s | %s | %s | %s | %s | %s |" % [_f(r.get("drop_m")),
+				steer_cells = float(steer) * pxm / cellpx
+			L.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % [_f(r.get("drop_m")),
+				_f(float(r.get("drop_m")) * pxm / cellpx),
 				_f(r.get("t_normal_s")), _f(r.get("t_dive_s")),
-				_f(r.get("vy_normal_px_s")), _f(r.get("vy_dive_px_s")), _f(steer)])
+				_f(r.get("vy_normal_px_s")), _f(r.get("vy_dive_px_s")), _f(steer), _f(steer_cells)])
 		L.append("")
 		L.append("The `t_by_metre_s` arrays in `tests/targets/moveset.json` carry all %s metres at 1 m resolution." % _f(fn.get("metres_reached")))
 		L.append("")
@@ -4114,9 +4383,11 @@ func _render_moveset_doc() -> void:
 			L.append("| %s | %s |" % [_f(r.get("roof_gap_px")), str(r.get("admitted"))])
 		L.append("")
 		var an: Dictionary = mv["annulus"]
-		L.append("Annulus `r(body, anchor)`: admitted from **%s px** to **%s px** against a predicted inner wall of %s px (`rest_len_min` %s + `l_lag` %s)." % [
+		L.append("Tautness band `r(body, anchor)` with `grab_len` pinned at %s px: admitted from **%s px** to **%s px**, against a predicted %s..%s px (`grab_len` +/- `mantle_taut_slop` %s). L61 replaced the spring's `rest_len_min + l_lag` annulus with this band." % [
+			_f(an.get("grab_len_pinned_px")),
 			_f(an.get("admitted_r_lo_px")), _f(an.get("admitted_r_hi_px")),
-			_f(an.get("predicted_inner_wall_px")), _f(an.get("rest_len_min_px")), _f(an.get("l_lag_px"))])
+			_f(an.get("predicted_lo_px")), _f(an.get("predicted_hi_px")),
+			_f(an.get("taut_slop_px"))])
 		L.append("")
 		var pc: Dictionary = mv["phase_confirmation"]
 		L.append("End-to-end confirmation: **%s of %s** sub-tick phases mantled; the frog ends standing %s px above the lip plane." % [
@@ -4124,55 +4395,71 @@ func _render_moveset_doc() -> void:
 		L.append("")
 		L.append("> Method: %s" % str(m["mantle"]["method"]))
 		L.append("")
-	L.append("## 10. Rope reel-in / pay-out (M17)")
+	# SECTION 10 USED TO BE THE REEL AND THE TWO-BRANCH RADIAL MODE. L61 made the
+	# rope inextensible and L62 cut the reel, so both are gone from the game and
+	# from this document. What a rigid rope publishes instead is the swing
+	# envelope: what you can reach when you let go.
+	L.append("## 10. The swing envelope, on L61's rigid rope (M17)")
 	L.append("")
-	if m.has("reel") and m["reel"]["value"] != null:
-		var rv: Dictionary = m["reel"]["value"]
-		L.append("| | Value |")
-		L.append("|---|---|")
-		L.append("| Reel-in rate (px/s) | %s |" % _f(rv.get("reel_in_rate_px_s")))
-		L.append("| Pay-out rate (px/s) | %s |" % _f(rv.get("pay_out_rate_px_s")))
-		L.append("| `CONTRACT_SPEED` constant (px/s) | %s |" % _f(rv.get("contract_speed_constant_px_s")))
-		L.append("| `rest_len` floor (px) | %s |" % _f(rv.get("rest_len_floor_px")))
-		L.append("| `rest_len` ceiling (px) | %s |" % _f(rv.get("rest_len_ceiling_px")))
-		L.append("| body `r` at the floor (px) | %s |" % _f(rv.get("body_r_at_floor_px")))
-		L.append("| body `r` at the ceiling (px) | %s |" % _f(rv.get("body_r_at_ceiling_px")))
-		L.append("| **`l_lag` measured while reeling (px)** | **%s** |" % _f(rv.get("l_lag_measured_px")))
-		L.append("| `l_lag` constant it is compared to (px) | %s |" % _f(rv.get("l_lag_constant_px")))
-		L.append("| `l_sag` static, reel stopped (px) | %s |" % _f(rv.get("l_sag_static_px")))
-		L.append("| `l_sag` closed form g/K (px) | %s |" % _f(rv.get("l_sag_closed_form_px")))
-		L.append("| **reachable range along the rope (px)** | **%s** |" % _f(rv.get("reel_range_px")))
-		L.append("| ... in cells | %s |" % _f(rv.get("reel_range_cells")))
-		L.append("| seconds to traverse it | %s |" % _f(rv.get("s_to_traverse_range")))
-		var hr: Dictionary = rv["rest_len_held_after_release"]
-		L.append("| `rest_len` drift 2 s after both keys are released (px) | %s |" % _f(hr.get("drift_px")))
+	L.append("The rope is **inextensible**: its length is fixed at the grab and never")
+	L.append("changes while attached, so there is no reel, no stiffness, no radial ring-down")
+	L.append("and no sag. Everything below is in the **anchor's frame**, because the anchor")
+	L.append("is the cell you painted. `height gain` is positive when the release apex ends")
+	L.append("up ABOVE the anchor; `carry` is how far sideways of the anchor the flight goes.")
+	L.append("")
+	if m.has("swing_envelope") and m["swing_envelope"]["value"] != null:
+		var sv: Dictionary = m["swing_envelope"]["value"]
+		L.append("### 10a. Grabbed from rest, not pumped (the lower edge)")
 		L.append("")
-		L.append("> Method: %s" % str(m["reel"]["method"]))
-		L.append("")
-	if m.has("rope_radial_mode") and m["rope_radial_mode"]["value"] != null:
-		L.append("### Radial mode, in both stiffness branches")
-		L.append("")
-		L.append("`Player.gd` has two spring rates — `SPRING_K` inside `grab_len` and")
-		L.append("`SPRING_K x CAP_STIFFEN` past it — so there are two radial modes, not one.")
-		L.append("")
-		L.append("| Branch | Settled sag (px) | g/k (px) | Period (s) | `zeta_r` | `omega_r` (rad/s) | `t_ring` (s) | Taut throughout? |")
+		L.append("| Rope (px) | Rope (cells) | Grab angle (deg) | Height gain (px) | Height gain (cells) | Carry (px) | Carry (cells) | Rise above release (cells) |")
 		L.append("|---|---|---|---|---|---|---|---|")
-		for rm in (m["rope_radial_mode"]["value"] as Array):
-			L.append("| `%s` | %s | %s | %s | %s | %s | %s | %s |" % [
-				str(rm.get("branch")), _f(rm.get("settled_sag_px")), _f(rm.get("sag_closed_form_px")),
-				_f(rm.get("damped_period_s")), _f(rm.get("zeta_r")), _f(rm.get("omega_r_rad_s")),
-				_f(rm.get("t_ring_s")), _f(rm.get("rope_stayed_taut"))])
+		for r in (sv["by_rope_and_angle"] as Array):
+			L.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % [
+				_f(r.get("rope_px")), _f(r.get("rope_cells")), _f(r.get("start_deg")),
+				_f(r.get("max_height_gain_above_anchor_px")),
+				_f(r.get("max_height_gain_above_anchor_cells")),
+				_f(r.get("max_carry_from_anchor_px")),
+				_f(r.get("max_carry_from_anchor_cells")),
+				_f(r.get("max_rise_above_release_cells"))])
 		L.append("")
-		L.append("Closed-form cross-check (printed, never used as a measurement):")
+		L.append("> Method: %s" % str(m["swing_envelope"]["method"]))
 		L.append("")
-		L.append("| Branch | `omega_r` | `zeta_r` | `t_ring` |")
+	if m.has("swing_envelope_pumped") and m["swing_envelope_pumped"]["value"] != null:
+		var pv: Dictionary = m["swing_envelope_pumped"]["value"]
+		L.append("### 10b. The same grab, PUMPED (L59a tangential air control)")
+		L.append("")
+		L.append("| Rope (px) | Rope (cells) | Best height gain (cells) | at half-swing | Best carry (cells) | Arc amplitude by half (deg) | Rope overshoot (px) |")
+		L.append("|---|---|---|---|---|---|---|")
+		for r in (pv["by_rope"] as Array):
+			if r.get("error") != null:
+				L.append("| %s | — | — | — | — | %s | — |" % [_f(r.get("rope_px")), str(r.get("error"))])
+				continue
+			L.append("| %s | %s | **%s** | H%s | **%s** | %s | %s |" % [
+				_f(r.get("rope_px")), _f(r.get("rope_cells")),
+				_f(r.get("best_height_gain_above_anchor_cells")),
+				_f(r.get("best_height_gain_at_half")),
+				_f(r.get("best_carry_from_anchor_cells")),
+				str(r.get("arc_amplitude_deg")), _f(r.get("rope_overshoot_px"))])
+		L.append("")
+		L.append("`rope overshoot` is the self-check on L61's constraint: an inextensible")
+		L.append("rope must never let the body past `grab_len`.")
+		L.append("")
+		L.append("> Method: %s" % str(m["swing_envelope_pumped"]["method"]))
+		L.append("")
+	if m.has("pendulum_identity") and m["pendulum_identity"]["value"] != null:
+		L.append("### 10c. Pendulum period at fixed rope length")
+		L.append("")
+		L.append("| Rope (px) | Rope (cells) | Mean period (s) | zeta from log decrement |")
 		L.append("|---|---|---|---|")
-		for rm in (m["rope_radial_mode"]["value"] as Array):
-			L.append("| `%s` | %s | %s | %s |" % [str(rm.get("branch")),
-				_f(rm.get("omega_r_closed_form_rad_s")), _f(rm.get("zeta_r_closed_form")),
-				_f(rm.get("t_ring_closed_form_s"))])
+		for r in (m["pendulum_identity"]["value"] as Array):
+			if r.get("error") != null:
+				L.append("| %s | %s | _%s_ | — |" % [_f(r.get("rope_px")),
+					_f(r.get("rope_cells")), str(r.get("error"))])
+				continue
+			L.append("| %s | %s | %s | %s |" % [_f(r.get("rope_px")), _f(r.get("rope_cells")),
+				_f(r.get("period_mean_s")), _f(r.get("zeta_log_decrement"))])
 		L.append("")
-		L.append("> Method: %s" % str(m["rope_radial_mode"]["method"]))
+		L.append("> Method: %s" % str(m["pendulum_identity"]["method"]))
 		L.append("")
 	L.append("## 11. Coyote and buffer, at tick resolution")
 	L.append("")
@@ -4201,13 +4488,23 @@ func _render_moveset_doc() -> void:
 		L.append("")
 		L.append("> Method: %s" % str(m["tongue_economy"]["method"]))
 		L.append("")
-	L.append("## 13. The three free-flight identities")
+	L.append("## 13. The free-flight identities")
+	L.append("")
+	L.append("The spring's identities (`zeta_r`, `omega_r`, the `g/K` hang) are RETIRED:")
+	L.append("L61 deleted the spring they described. What a rigid rope has instead is a")
+	L.append("period that depends only on its length, and a decay that is the isotropic")
+	L.append("`damp_effective` alone — the rope's own radial damper died with the spring.")
 	L.append("")
 	if m.has("pendulum_identity") and m["pendulum_identity"]["value"] != null:
-		L.append("| Rope length (px) | Period (s) |")
-		L.append("|---|---|")
+		L.append("| Rope length (px) | Rope (cells) | Period (s) | zeta (log decrement, undriven) |")
+		L.append("|---|---|---|---|")
 		for r in (m["pendulum_identity"]["value"] as Array):
-			L.append("| %s | %s |" % [_f(r.get("rest_len_px")), _f(r.get("period_mean_s"))])
+			if r.get("error") != null:
+				L.append("| %s | %s | _%s_ | — |" % [_f(r.get("rope_px")),
+					_f(r.get("rope_cells")), str(r.get("error"))])
+				continue
+			L.append("| %s | %s | %s | %s |" % [_f(r.get("rope_px")), _f(r.get("rope_cells")),
+				_f(r.get("period_mean_s")), _f(r.get("zeta_log_decrement"))])
 		L.append("")
 	L.append("<!-- END GENERATED: moveset -->")
 	L.append("")
@@ -4244,13 +4541,23 @@ func _render_moveset_doc() -> void:
 	L.append("")
 	L.append("### L60 — every pre-L59 measurement in this document was re-taken")
 	L.append("")
-	L.append("L59(b) moved the effective damping from **0.25** to **%s s⁻¹**, and damping is" % _f(c.get("k_damp_effective")))
-	L.append("isotropic: it re-times the apex, the airtime, the fall curve and the lateral")
-	L.append("authority together. The previous edition of this file and of")
-	L.append("`tests/targets/moveset.json` was measured at `git_sha 5e337c9` before that change")
-	L.append("and is kept verbatim under `build/measured/superseded/` as the record of what the")
-	L.append("game was. Its numbers are **superseded, not violated** — they were correct")
-	L.append("measurements of a build that no longer exists.")
+	L.append("Damping is ISOTROPIC, so it re-times the apex, the airtime, the fall curve")
+	L.append("and the lateral authority TOGETHER — none of those numbers can be scaled")
+	L.append("across a change to it, only re-taken. It has moved twice:")
+	L.append("")
+	L.append("* **L59(b)** took the effective `k` from **0.25** to **0.12**, because a")
+	L.append("  STRETCHY rope leaked the pump's work into stretch and needed the help.")
+	L.append("* **L61** deleted that rope. A rigid constraint does no work, so this key")
+	L.append("  became the only thing bleeding a swing, and it was re-swept.")
+	L.append("")
+	L.append("**This run measured k = %s s⁻¹.** The rows below are against the pre-L59" % _f(c.get("k_damp_effective")))
+	L.append("edition (`git_sha 5e337c9`, k = 0.25), which is kept verbatim under")
+	L.append("`build/measured/superseded/`; the spring-era edition (`git_sha 18e0809`,")
+	L.append("k = 0.12) is kept there too. Their numbers are **superseded, not violated**")
+	L.append("— they were correct measurements of builds that no longer exist. Where this")
+	L.append("run's k equals the pre-L59 k, a free-air row that reads Δ 0.00 % is")
+	L.append("EVIDENCE, not a coincidence: it says the free-air moveset is unchanged and")
+	L.append("only the rope moved.")
 	L.append("")
 	L.append("| Quantity | Pre-L59 (k = 0.25) | This run | Δ |")
 	L.append("|---|---|---|---|")
@@ -4274,6 +4581,38 @@ func _render_moveset_doc() -> void:
 		if now != null and was != 0.0:
 			delta = "%+.2f %%" % (100.0 * (float(now) / was - 1.0))
 		L.append("| %s | %s | **%s** | %s |" % [str(r[0]), _f(was), _f(now), delta])
+	L.append("")
+	L.append("### L61 / L62 — every ROPE number in this document was re-taken")
+	L.append("")
+	L.append("The tongue was an elastic spring driven by `SPRING_K` / `DAMP` / `PULL_FACTOR`")
+	L.append("/ `CAP_STIFFEN` / `CONTRACT_SPEED`, and the player could reel it. L61 replaced")
+	L.append("it with a RIGID, inextensible rope (a position + velocity constraint in")
+	L.append("`Player._integrate_forces`) and L62 cut reeling. The previous edition of this")
+	L.append("file measured the spring; its rope numbers are not merely stale, they are")
+	L.append("**quantities that no longer exist**, so they are deleted rather than restated.")
+	L.append("")
+	L.append("| Published number | Spring era (`git_sha 18e0809`) | Now | What happened |")
+	L.append("|---|---|---|---|")
+	for r in [["`reel_range_px`", "97.770462", "— (deleted)", "L62 cut the reel: there is no length to drive"],
+			["`v_reel_px_s`", "92.307692", "— (deleted)", "`Player.CONTRACT_SPEED` no longer exists"],
+			["`l_lag_px`", "15.698761", "— (deleted)", "the lag was the spring carrying weight while reeling"],
+			["`l_sag_px`", "7.688019", "— (deleted)", "a rigid rope hangs at exactly `grab_len`; there is no sag"],
+			["`t_ring_s`", "0.472448", "— (deleted)", "no stiffness, so no radial mode to ring down"],
+			["`omega_r_rad_s`", "7.396369", "— (deleted)", "was `sqrt(SPRING_K/m)`"],
+			["`zeta_r`", "0.286172", "— (deleted)", "was `DAMP/(2 sqrt(SPRING_K m))`"],
+			["`envelope_tongue.form`", "`rope_radial`", "`rope_rigid`", "the form itself changed"],
+			["verb count", "7 (incl. `rope_reel_in_pay_out`)", "6", "L62"]]:
+		L.append("| %s | %s | %s | %s |" % [str(r[0]), str(r[1]), str(r[2]), str(r[3])])
+	L.append("")
+	L.append("And in their place, measured for the first time on the rigid rope:")
+	L.append("")
+	L.append("| New published number | Value | Unit |")
+	L.append("|---|---|---|")
+	_row_md(L, "swing_gain_cells_from_rest", c.get("swing_gain_cells_from_rest"), "cells")
+	_row_md(L, "swing_carry_cells_from_rest", c.get("swing_carry_cells_from_rest"), "cells")
+	_row_md(L, "swing_gain_cells_pumped", c.get("swing_gain_cells_pumped"), "cells")
+	_row_md(L, "swing_carry_cells_pumped", c.get("swing_carry_cells_pumped"), "cells")
+	_row_md(L, "recovery_bleed_px_s (now a ONE-TICK projection)", c.get("recovery_bleed_px_s"), "px/s")
 	L.append("")
 	L.append("### `tests/targets/reach_model.json`")
 	L.append("")
@@ -4353,18 +4692,19 @@ func _reach_model_table(gap_rows: Array, apex_px, max_len: float, body_r: float)
 		{"key": "tongue_max_len_px", "guess": 153.846154, "measured": max_len,
 		 "replaces_with": "constants.max_len_px",
 		 "note": "the one key that was never a guess -- it mirrors Player.MAX_LEN. Still a DUPLICATE of a shipping constant, which is the defect: it drifts silently."},
-		{"key": "swing_up_px", "guess": 61.538462, "measured": null,
-		 "replaces_with": "M8 in tower/baseline_physics_post.json",
-		 "note": "not re-measured by T1. The pendulum is untouched by T1 (measurements.pendulum_identity reproduces the pre-T1 period bit for bit at every length that rigged), so the committed M8 swing apex still stands."},
-		{"key": "swing_dx_px", "guess": 130.769231, "measured": null,
-		 "replaces_with": "envelope_pendulum (witness table)",
-		 "note": "needs M19, which has not run. envelope_pendulum.provenance.status is `estimate` for the same reason."},
+		{"key": "swing_up_px", "guess": 61.538462,
+		 "measured": _swing_best(_num(_v("swing_envelope_pumped"), "by_rope"), "best_height_gain_above_anchor_px")["value"],
+		 "replaces_with": "envelope_tongue.params.pumped.max_height_gain_above_anchor_px",
+		 "note": "MEASURED FOR THE FIRST TIME on L61's rigid rope. The guess asked `how far above a knob can a swing release land you`; this is the best release apex above the anchor over the pumped sweep. The pre-L61 answer was a different rope and does not carry over."},
+		{"key": "swing_dx_px", "guess": 130.769231,
+		 "measured": _swing_best(_num(_v("swing_envelope_pumped"), "by_rope"), "best_carry_from_anchor_px")["value"],
+		 "replaces_with": "envelope_tongue.params.pumped.max_carry_from_anchor_px",
+		 "note": "MEASURED FOR THE FIRST TIME on L61's rigid rope: max |x - anchor.x| over a 2 s free flight from the best releases of a pumped swing. M19's full witness table is still not run, so this is a sampled maximum and not an exhaustive one."},
 		{"key": "pull_dx_px", "guess": 96.153846, "measured": null,
 		 "replaces_with": "envelope_tongue (R_reach) once M18 runs", "note": "not measured by T1."},
-		{"key": "pull_rise_margin_px", "guess": 23.076923,
-		 "measured": ((float(_num(_v("reel"), "l_lag_measured_px", 0.0)) + body_r) if _num(_v("reel"), "l_lag_measured_px") != null else null),
-		 "replaces_with": "constants.l_lag_px + body_radius_px",
-		 "note": "the guess is `rope sag + body radius` and it is the one placeholder in the file that turns out to be very nearly right: measured l_lag + body radius lands within a percent of it. Note it is l_LAG (the lag while reeling, which carries the radial damper) and not l_SAG (the static hang, g/K) -- the two differ by a factor of two and the file's own note said `sag`."},
+		{"key": "pull_rise_margin_px", "guess": 23.076923, "measured": body_r,
+		 "replaces_with": "constants.body_radius_px",
+		 "note": "the guess was `rope sag + body radius`, and against the spring it was very nearly right. L61 DELETED THE SAG: an inextensible rope hangs at exactly grab_len, so the only slack left to subtract is the body radius. The guess is now 3.3x the real margin."},
 		{"key": "swing_grab_slack_px", "guess": 46.153846, "measured": null,
 		 "replaces_with": "envelope_pendulum", "note": "needs M19."},
 		{"key": "goal_capture_px", "guess": 100.0, "measured": null,
@@ -4508,15 +4848,14 @@ func _compare_to_pre(seed: Dictionary) -> void:
 	for i in mini(p5.size(), (seed["jmax_cells"] as Array).size()):
 		_row("I9  max flat gap, cells (rise %d)" % i,
 			float(p5[i]["gap_cells"]), float((seed["jmax_cells"] as Array)[i]))
-	# I4 / I5 / I6 — the spring, from the constants themselves
-	var m: float = player.mass
-	var zeta: float = player.DAMP / (2.0 * sqrt(player.SPRING_K * m))
-	var omega: float = sqrt(player.SPRING_K / m)
-	var g_px: float = float(seed["gravity_px_s2"])
-	print("  I4  zeta_r = DAMP/(2*sqrt(SPRING_K*m))  = %.6f   (must be exactly 0.337100)" % zeta)
-	print("  I6  omega_r = sqrt(SPRING_K/m)          = %.6f   (invariant, 7.416198)" % omega)
-	print("  I5  sag_cells = (m*g/K)/cell_px         = %.6f   (natural hang, 0.480769)"
-		% (m * g_px / player.SPRING_K / cell_px))
+	# I4 / I5 / I6 WERE THE SPRING'S IDENTITIES (zeta_r, omega_r, the g/K sag) and
+	# they are RETIRED, not re-pointed: L61's rope is inextensible, so it has no
+	# stiffness, no radial mode and no hang past its own length. The identity a
+	# rigid rope has instead is that grab_len is invariant while attached, and it
+	# is asserted where it can be — in M7's max_overshoot_past_grab_len_px.
+	print("  I4/I5/I6  RETIRED — the spring they described was deleted by L61.")
+	print("            The rigid rope's identity is |body-anchor| <= grab_len at")
+	print("            every tick; see M7_pendulum.max_overshoot_past_grab_len_px.")
 	# I10 IS A T0 TRANSCRIPTION GATE AND L45 SUPERSEDES HALF OF IT. The rescale lands
 	# the exact quotient 1000.0 px/s; T1 then RAISES it to 3000.0 under L45's R_perp
 	# law (a moveset decision inside the freeze, not a rescale). So 1000 is what a

@@ -12,9 +12,15 @@ const BackdropScene := preload("res://Backdrop.gd")
 const AtmosphereScene := preload("res://Atmosphere.gd")
 const Biome := preload("res://Biome.gd")
 const Coords := preload("res://src/contracts/Coords.gd")
+# DEV ONLY. Instantiated exclusively inside the OS.is_debug_build() branch in
+# _ready(), which is false in a release export — so the level-design warps
+# (which break L2 outright) cannot exist in a shipped build. The preload is a
+# parse-time reference, not an instance; if you want the file out of the .pck
+# as well, exclude src/dev/ in the export preset's filters.
+const DevToolsScene := preload("res://src/dev/DevTools.gd")
 
 const PIX := 1.0              # L - the pixel-art draw cell. PINNED: post-rescale one
-                              # art pixel IS one world pixel (16 px sprite, 16 px cell).
+							  # art pixel IS one world pixel (16 px sprite, 16 px cell).
 const GOAL_CATCH_R := 13.846154  # L - tongue must touch this close to the goal fly to win
 const FLY_CATCH_R := 10.0     # L - tongue snag radius for collectible flies (26 x 5/13, exact)
 
@@ -30,8 +36,8 @@ var start_y := 0.0
 var best := 0.0
 # ---- height milestones ----
 const MILESTONE_M := 10        # metres - a LABEL, re-authored not converted (L42).
-                               # At 40 px/m the spacing is 400 post px, so milestones now
-                               # sit 4% further apart relative to the terrain.
+							   # At 40 px/m the spacing is 400 post px, so milestones now
+							   # sit 4% further apart relative to the terrain.
 var start_best := 0            # the saved best height at run start (for the "new best" flourish)
 var milestone_reached := 0     # highest milestone metre we've already celebrated this run
 var beat_best := false         # fired the "new best" flourish yet?
@@ -59,6 +65,8 @@ var freecam: Camera2D
 var free_mode := false
 var free_was := false
 var free_zoom := 1.0
+# ---- dev level-design workbench (src/dev/DevTools.gd); null in a release build ----
+var dev: Node2D = null
 # ---- level decoration ----
 # anchor_knobs and warp_points live on world (world.anchor_knobs / world.warp_points)
 
@@ -91,9 +99,17 @@ func _ready() -> void:
 	win_screen = WinScreenScene.new()
 	add_child(win_screen)
 	start_best = Save.best_height
+	var uargs := OS.get_cmdline_user_args()
+	# THE LEVEL-DESIGN WORKBENCH (Track D). Debug builds only, so the warps it adds
+	# — which are flatly incompatible with L2's "no checkpoints" — cannot reach a
+	# player. Suppressed under `--shot` too, so capture screenshots stay clean
+	# without the designer having to remember to hide the overlay first.
+	if OS.is_debug_build() and not ("--shot" in uargs):
+		dev = DevToolsScene.new()
+		dev.game = self
+		add_child(dev)
 	# dev: `-- --shot` saves a viewport screenshot to user://shot.png and quits.
 	# add `--warp=N` to warp to checkpoint N first (capture the background mid-climb).
-	var uargs := OS.get_cmdline_user_args()
 	if "--shot" in uargs:
 		var wi := -1
 		for a in uargs:
@@ -269,17 +285,24 @@ func gulp(is_goal: bool, mouth_pos: Vector2) -> void:
 func _physics_process(delta: float) -> void:
 	flap += delta
 	_update_shake(delta)   # on the tick clock, before any early return below
-	if Input.is_action_pressed("reset"):
+	# The dev height field is modal and owns the keyboard while it is open. It can
+	# swallow EVENTS, but reset / god-cam / freecam-pan all read Input by POLLING,
+	# and a poll cannot be intercepted — so the lock has to be asked about here.
+	# Without it, typing "83" would fire dive and typing an R would wipe the run.
+	var dev_lock: bool = dev != null and dev.input_locked()
+	if Input.is_action_pressed("reset") and not dev_lock:
 		Save.record_run(_height(), 0.0, false, fly_count)   # bank progress before wiping
 		get_tree().reload_current_scene()
 		return
 
 	# free-cam / god mode toggle (F): freeze the frog, fly the camera around
-	if Input.is_action_pressed("godcam") and not free_was:
-		_toggle_freecam()
-	free_was = Input.is_action_pressed("godcam")
+	if not dev_lock:
+		if Input.is_action_pressed("godcam") and not free_was:
+			_toggle_freecam()
+		free_was = Input.is_action_pressed("godcam")
 	if free_mode:
-		_freecam_update(delta)
+		if not dev_lock:
+			_freecam_update(delta)
 		queue_redraw()
 		return
 
@@ -311,7 +334,33 @@ func _check_milestones(hm: int) -> void:
 		play_sfx("win")
 
 func _warp_to(i: int) -> void:
-	player.global_position = world.warp_points[i]
+	place_player(world.warp_points[i])
+
+# Put the frog somewhere with a clean slate: no velocity, no shot in flight, no
+# grip, no carried fly, and the tongue charged. Factored out of _warp_to because
+# the dev workbench (src/dev/DevTools.gd) needs exactly the same reset for its
+# warp-to-cursor / height / retry warps, and a second copy of this list is a
+# second place to forget a field when the tongue state machine grows.
+func place_player(pos: Vector2) -> void:
+	# A WARP IS A TELEPORT, NOT A MOTION, AND CCD DOES NOT KNOW THE DIFFERENCE.
+	# Same trap Player._do_mantle documents: CCD_MODE_CAST_SHAPE sweeps the hull
+	# from the old transform to the new one, and a warp's sweep crosses the entire
+	# tower, so the solver resolves the phantom hit by shoving the frog sideways.
+	# Measured before this fix: a warp onto the middle of a 1-cell ledge landed
+	# 11 px off-centre and slid straight off it. Park CCD across the write and let
+	# Player._ccd_rearm re-arm it two ticks later, once the body has a fresh
+	# previous transform to sweep from. Writing Player's own re-arm counter from
+	# out here is deliberate: the counter and its re-arm are already in Player's
+	# tick loop, and a second copy of that machinery is a second thing to get wrong.
+	player.continuous_cd = RigidBody2D.CCD_MODE_DISABLED
+	player._ccd_rearm = 2
+	# Server-side write, like the mantle: assigning global_position on a rigid body
+	# fights the solver, which owns the transform during the step.
+	PhysicsServer2D.body_set_state(player.get_rid(),
+		PhysicsServer2D.BODY_STATE_TRANSFORM, Transform2D(0.0, pos))
+	PhysicsServer2D.body_set_state(player.get_rid(),
+		PhysicsServer2D.BODY_STATE_LINEAR_VELOCITY, Vector2.ZERO)
+	player.reset_physics_interpolation()   # else the frog visibly streaks across the tower
 	player.linear_velocity = Vector2.ZERO
 	player.tstate = 0
 	player.tlen = 0.0
@@ -319,6 +368,13 @@ func _warp_to(i: int) -> void:
 	player.carrying = false
 	player.carrying_goal = false
 	player.has_tongue = true
+
+# Hand control back to the frog if the god-cam has it. Public because the dev
+# warps end god-cam: warping means "put me there and let me play", and leaving
+# the camera detached would strand the frog frozen off screen.
+func exit_freecam() -> void:
+	if free_mode:
+		_toggle_freecam()
 
 func _toggle_freecam() -> void:
 	free_mode = not free_mode
