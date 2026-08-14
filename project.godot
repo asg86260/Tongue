@@ -23,7 +23,7 @@ MCPBridge="*res://MCPBridge.gd"
 
 window/size/viewport_width=480
 window/size/viewport_height=270
-window/stretch/mode="viewport"
+window/stretch/mode="canvas_items"
 window/stretch/scale_mode="integer"
 
 [editor_plugins]
@@ -106,8 +106,15 @@ zoom_out={
 [physics]
 
 common/physics_ticks_per_second=144
+common/physics_interpolation=true
 common/physics_jitter_fix=0.0
 2d/default_gravity=423.076923
 2d/solver/contact_recycle_radius=0.384615
 2d/solver/contact_max_separation=0.576923
 2d/solver/contact_max_allowed_penetration=0.115385
+
+[rendering]
+
+2d/snap/snap_2d_transforms_to_pixel=true
+2d/snap/snap_2d_vertices_to_pixel=true
+textures/canvas_textures/default_texture_filter=0

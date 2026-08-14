@@ -455,7 +455,10 @@ func _draw() -> void:
 	if player.tstate == 2:
 		# stretch makes the tongue thinner + brighter, like it's under tension
 		var dist := bpos.distance_to(player.anchor)
-		var tension: float = clamp((dist - player.grab_len * player.PULL_FACTOR) / max(player.grab_len, 1.0), 0.0, 1.0)
+		# L61: the rope is inextensible, so there is no stretch to read tension from.
+		# Tension is binary in the physics now -- taut or slack -- so the visual keys
+		# off how close to taut it is, which is what the player can actually act on.
+		var tension: float = clamp(dist / max(player.grab_len, 1.0), 0.0, 1.0)
 		var w: float = lerp(2.692308, 1.153846, tension)
 		var tc := col.lerp(Color(1.0, 0.7, 0.8), tension)
 		_draw_tongue(player.mouth, player.anchor, tc, w)
