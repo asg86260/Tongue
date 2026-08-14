@@ -1,13 +1,13 @@
-[gd_resource type="TileSet" format=3]
+[gd_resource type="TileSet" format=3 uid="uid://c2pt7miydvwn2"]
 
-[ext_resource type="Texture2D" path="res://assets/tiles/woods16.png" id="1_ipodk"]
-[ext_resource type="Texture2D" path="res://assets/tiles/ruins16.png" id="2_2rwhu"]
-[ext_resource type="Texture2D" path="res://assets/tiles/cliffs16.png" id="3_64p7s"]
-[ext_resource type="Texture2D" path="res://assets/tiles/peak16.png" id="4_7x3ph"]
-[ext_resource type="Texture2D" path="res://assets/tiles/branch16.png" id="5_djwac"]
-[ext_resource type="Texture2D" path="res://assets/tiles/beam16.png" id="6_1cvqa"]
-[ext_resource type="Texture2D" path="res://assets/tiles/plank16.png" id="7_4r316"]
-[ext_resource type="Texture2D" path="res://assets/tiles/icicle16.png" id="8_0ejo6"]
+[ext_resource type="Texture2D" uid="uid://dlet1ccete7at" path="res://assets/tiles/woods16.png" id="1_ipodk"]
+[ext_resource type="Texture2D" uid="uid://c6m02cee53xtt" path="res://assets/tiles/ruins16.png" id="2_2rwhu"]
+[ext_resource type="Texture2D" uid="uid://be5gx58brjtcw" path="res://assets/tiles/cliffs16.png" id="3_64p7s"]
+[ext_resource type="Texture2D" uid="uid://dyjnixx5gaek8" path="res://assets/tiles/peak16.png" id="4_7x3ph"]
+[ext_resource type="Texture2D" uid="uid://debsg8v1gxc4" path="res://assets/tiles/branch16.png" id="5_djwac"]
+[ext_resource type="Texture2D" uid="uid://bk37n4ih5kqur" path="res://assets/tiles/beam16.png" id="6_1cvqa"]
+[ext_resource type="Texture2D" uid="uid://b2ja8d5xm0hfo" path="res://assets/tiles/plank16.png" id="7_4r316"]
+[ext_resource type="Texture2D" uid="uid://dkmw3fofieacc" path="res://assets/tiles/icicle16.png" id="8_0ejo6"]
 
 [sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_3pg30"]
 texture = ExtResource("1_ipodk")

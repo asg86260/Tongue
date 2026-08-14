@@ -26,26 +26,26 @@ func _ready() -> void:
 	center.add_child(card)
 
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 20)
-	box.custom_minimum_size = Vector2(380, 0)
+	box.add_theme_constant_override("separation", 7)
+	box.custom_minimum_size = Vector2(166, 0)
 	card.add_child(box)
 
 	box.add_child(Ui.heading("SETTINGS"))
 
 	# volume row
 	var vrow := HBoxContainer.new()
-	vrow.add_theme_constant_override("separation", 14)
+	vrow.add_theme_constant_override("separation", 5)
 	box.add_child(vrow)
 	var vlabel := Ui.text("Volume", Ui.MIST, 22)
 	vlabel.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	vlabel.custom_minimum_size = Vector2(130, 0)
+	vlabel.custom_minimum_size = Vector2(57, 0)
 	vrow.add_child(vlabel)
 	var slider := HSlider.new()
 	slider.min_value = 0.0
 	slider.max_value = 1.0
 	slider.step = 0.01
 	slider.value = Save.volume
-	slider.custom_minimum_size = Vector2(200, 0)
+	slider.custom_minimum_size = Vector2(87, 0)
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	slider.value_changed.connect(func(v): Save.set_volume(v))
@@ -53,11 +53,11 @@ func _ready() -> void:
 
 	# fullscreen row
 	var frow := HBoxContainer.new()
-	frow.add_theme_constant_override("separation", 14)
+	frow.add_theme_constant_override("separation", 5)
 	box.add_child(frow)
 	var flabel := Ui.text("Fullscreen", Ui.MIST, 22)
 	flabel.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	flabel.custom_minimum_size = Vector2(130, 0)
+	flabel.custom_minimum_size = Vector2(57, 0)
 	frow.add_child(flabel)
 	var check := CheckButton.new()
 	check.button_pressed = Save.fullscreen

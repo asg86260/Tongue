@@ -138,16 +138,17 @@ func _build_ui() -> void:
 	layer.layer = 2                  # above the foreground atmosphere
 	add_child(layer)
 	label = Label.new()
-	label.position = Vector2(16, 12)
+	label.position = Vector2(6, 4)
+	label.add_theme_font_size_override("font_size", 6)
 	label.add_theme_color_override("font_color", Color.WHITE)
 	layer.add_child(label)
 	gimmick_banner = Label.new()
 	gimmick_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	gimmick_banner.position = Vector2(-180, 70)
+	gimmick_banner.position = Vector2(-64, 25)
 	gimmick_banner.add_theme_color_override("font_color", Color(1, 0.95, 0.7))
 	gimmick_banner.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
-	gimmick_banner.add_theme_constant_override("outline_size", 6)
-	gimmick_banner.add_theme_font_size_override("font_size", 26)
+	gimmick_banner.add_theme_constant_override("outline_size", 2)
+	gimmick_banner.add_theme_font_size_override("font_size", 9)
 	layer.add_child(gimmick_banner)
 
 # ---- procedural SFX (no asset files) ----
@@ -568,11 +569,11 @@ func _process(d: float) -> void:
 	if not label:
 		return
 	if won:
-		label.text = "GOT THE FLY!  time %.2fs   flies %d/%d\nLEFT-CLICK tongue & swing  |  A/D walk/run  |  SPACE leap  |  R reset" % [win_time, fly_count, fly_total]
+		label.text = "GOT THE FLY!  time %.2fs   flies %d/%d\nLMB tongue  |  A/D run  |  SPACE jump  |  R reset" % [win_time, fly_count, fly_total]
 	else:
 		if free_mode:
 			label.text = "GOD CAM (F to exit)   zoom %.2f\nWASD/arrows pan  |  Q/E or wheel zoom out/in  |  F return to frog" % free_zoom
 			return
 		var clock := "ready — leave the ground to start" if not run_started else "%.2fs" % run_time
 		var banner := "★ NEW BEST ★\n" if best_flash > 0.0 else ""
-		label.text = "%sTONGUE   (%d fps)   %s   flies %d/%d\nLEFT-CLICK tongue & swing  |  A/D walk/run  |  SPACE leap  |  R reset  |  F god cam  |  1-%d warp\nHeight: %d   Best: %d   Tongue the fly at the top!" % [banner, Engine.get_frames_per_second(), clock, fly_count, fly_total, world.warp_points.size(), _height(), int(best)]
+		label.text = "%sTONGUE   (%d fps)   %s   flies %d/%d\nLMB tongue (hold)  |  A/D run, and PUMP with your swing  |  SPACE jump (hold=higher)  |  W/S reel in/out  |  S dive  |  R reset  |  F cam  |  1-%d warp\nHeight: %d   Best: %d   Tongue the fly at the top!" % [banner, Engine.get_frames_per_second(), clock, fly_count, fly_total, world.warp_points.size(), _height(), int(best)]

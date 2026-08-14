@@ -204,7 +204,7 @@ func _physics_process(delta: float) -> void:
 # layer-1 raycast cannot see them either, which is why `anchor_r` exists and
 # Player._anchor_along queries them explicitly.
 const ANCHOR_LAYER := 1 << 2   # bit 3 ("anchors"). NOT layer 1 (that is terrain),
-                               # NOT layer 2 (that is the player body).
+							   # NOT layer 2 (that is the player body).
 
 func _make_anchor(pos: Vector2, r: float) -> void:
 	var sb := StaticBody2D.new()

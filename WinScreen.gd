@@ -27,8 +27,8 @@ func show_win(time: float, flies: int, fly_total: int, height: int, new_best: bo
 	center.add_child(card)
 
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 12)
-	box.custom_minimum_size = Vector2(320, 0)
+	box.add_theme_constant_override("separation", 4)
+	box.custom_minimum_size = Vector2(140, 0)
 	card.add_child(box)
 
 	box.add_child(Ui.heading("GOT THE FLY", Ui.MOSS, 48))
@@ -41,7 +41,7 @@ func show_win(time: float, flies: int, fly_total: int, height: int, new_best: bo
 	box.add_child(Ui.text("height  %dm     flies  %d / %d" % [height, flies, fly_total], Ui.AMBER, 18))
 
 	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0, 12)
+	spacer.custom_minimum_size = Vector2(0, 4)
 	box.add_child(spacer)
 
 	_add(box, Ui.button("Retry"), _retry)

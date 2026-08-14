@@ -35,8 +35,8 @@ func _ready() -> void:
 	center.add_child(card)
 
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 14)
-	box.custom_minimum_size = Vector2(300, 0)
+	box.add_theme_constant_override("separation", 5)
+	box.custom_minimum_size = Vector2(131, 0)
 	card.add_child(box)
 
 	box.add_child(Ui.heading("PAUSED", Ui.MOSS, 42))
