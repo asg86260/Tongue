@@ -43,97 +43,136 @@ extends Resource
 # linear_damp, which is isotropic and would re-time every swing.
 @export var v_term: float = 1200.0            # L·T⁻¹ — 30 m/s normal terminal
 @export var v_term_dive: float = 1800.0       # L·T⁻¹ — 45 m/s diving terminal
-# RE-STATED FOR L59(b)'s k = 0.12 (it was written against 0.25 and is no longer
-# the same argument). At 0.25 the natural terminal g/k was 1692.31 px/s, BELOW
-# the 1800 dive clamp, so the dive clamp was unreachable without raising gravity.
-# At 0.12 the natural terminal is g/k = 423.076923/0.12 = 3525.64 px/s, above
-# both clamps, so L16's explicit vy clamp is now the only thing that sets
-# terminal velocity in either mode — which is exactly the job L59(b) freed the
-# damping from. dive_gravity_scale is therefore no longer what makes 45 m/s
-# REACHABLE, only what makes it reach it FAST — tests/swing_energy.gd's fall
-# table measures how fast at any k, and asserts that both clamps are reached
-# inside an 8 s drop rather than merely respected.
+# RE-STATED FOR L61's k = 0.25. At k = 0.25 the natural terminal g/k is
+# 423.076923/0.25 = 1692.31 px/s: ABOVE the 1200 free clamp, so L16 owns a normal
+# fall, but BELOW the 1800 dive clamp, so the dive clamp is NOT reachable on
+# gravity alone. dive_gravity_scale is therefore what makes 45 m/s reachable at
+# all again (it was, briefly, only what made it reach it fast): at x 2.2 the
+# natural dive terminal is 930.769/0.25 = 3723.08 px/s, comfortably above 1800.
+# MEASURED at k = 0.25 in an 8 s drop from rest: free fall touches 1200 px/s at
+# 4.84 s, a dive touches 1800 px/s at 2.60 s, and neither clamp leaks.
+# THE CEILING THIS PUTS ON THE DAMPING IS HARD: the free clamp needs g/k > 1200,
+# i.e. k < 0.35256. Above that no fall ever reaches 1200 px/s and linear_damp has
+# quietly taken terminal velocity back off L16.
 @export var dive_gravity_scale: float = 2.2   # — multiplier on gravity while diving
 
-# ---- SWING DAMPING (L59(b)) — SWEPT, CHOSEN, AND UNDER TEST ----
+# ---- SWING DAMPING (L59(b), RE-SWEPT FOR L61'S RIGID ROPE) — UNDER TEST ----
 # THIS IS THE EFFECTIVE, COMBINED linear damping the body feels, not the body's
 # own share of it. Godot's default damp mode is COMBINE, so a RigidBody2D's
 # `linear_damp` is ADDED to project.godot's `physics/2d/default_linear_damp`
 # (0.10 today); Player._ready therefore writes `linear_damp = damp_effective -
-# 0.10` — 0.02 on the body at the shipped 0.12 — and this key reads back as the
+# 0.10` — 0.15 on the body at the shipped 0.25 — and this key reads back as the
 # k the swing actually decays at. Quoting the BODY's share instead is the old
 # mistake that let the plan's prose (0.15) and its measurements (0.25) disagree;
-# it would say 0.02 here and be wrong by a factor of six.
+# it would say 0.15 here and be wrong by a factor of 1.67.
 #
-# THE SWEEP THAT PICKED 0.12 IS tests/swing_energy.gd -- --sweep, and the file it
-# lives in is also the permanent test that asserts the result. Nine values of k
-# were measured on one fixture — a 121.4 px rope (0.789 x MAX_LEN) grabbed with a
-# real `fire` from a standing start at 40 deg — in three phases: pumped in phase
-# with the arc, no input at all, and pumped against it. Every row is the best
-# RELEASE height the half-swing could have produced, measured by re-flying the
-# recorded release state, because height on release is what a tower needs.
+# WHY THIS NUMBER MOVED, AND IT MOVED A LONG WAY (0.12 -> 0.25).
+# 0.12 was swept for a SPRING. A stretchy rope leaked the pump's work into stretch
+# and gave it back radially where it does nothing for a swing, and it carried its
+# own radial damper (Player.DAMP = 5) which bled a swing whatever this key said —
+# so 0.12 was chosen LOW to help the pump win, and "perpetual" was unreachable
+# from here by construction. L61 deleted all of that. The rope is now an
+# inextensible position+velocity constraint, and a constraint force is
+# perpendicular to motion along the circle, so IT DOES NO WORK: this key is now
+# the ONLY thing bleeding a swing. Measured, not argued — at k = 0 exactly, an
+# undriven 39.7 deg arc is still swinging at 23.5 deg after 24 half-swings
+# (40.9 s) with no sign of stopping. "Frictionless and perpetual" is now exactly
+# one edit away, and this is the edit.
 #
-#    k      pumped release, m     undriven arc     pumped    free fall (8 s drop)
-#           H1     best (half)    H1 -> H8, deg    arc, deg  v at 3 s   t to 1200
-#    0.250  1.956  2.524 (H3)     44.5 -> 13.2     95-96       893.4     4.84 s
-#    0.180  2.060  2.627 (H3)     46.7 -> 17.9     99          981.2     3.91 s
-#    0.120  2.154  2.759 (H2)     48.7 -> 23.0     103-105    1066.3     3.42 s  <- shipped
-#    0.100  2.188  2.872 (H8)     49.4 -> 25.0     107-109    1096.9     3.30 s
-#    0.060  2.262  2.997 (H4)     50.8 -> 29.5     112-114    1161.8     3.08 s
-#    0.040  2.298  3.023 (H8)     51.6 -> 32.0     114-115    1196.2     2.98 s
-#    0.020  2.333  3.127 (H6)     52.3 -> 34.7     113-121    1200.0     2.90 s
-#    0.010  2.352  3.160 (H6)     52.7 -> 36.2     113-123    1200.0     2.85 s
-#    0.000  2.370  3.156 (H8)     53.1 -> 37.7     108-123    1200.0     2.81 s
-# The curve is smooth and monotone in k, with no cliff to sit next to, so the
-# value is a judgement on a trade — and the trade is much flatter than the plan
-# assumed. Deleting the damping ENTIRELY buys only +25 % of release height over
-# 0.25, and buys it back in arc discipline: by 0.02 the pumped amplitude stops
-# repeating half-swing to half-swing (113 -> 121 -> 117 deg), which is a frog
-# whipping around a slack rope rather than a swing anyone can aim.
+# THE SWEEP IS tests/swing_energy.gd -- --sweep, and the file it lives in is also
+# the permanent test that asserts the result. Eight values of k on one fixture —
+# a 121.4 px rope (0.789 x MAX_LEN) grabbed with a real `fire` at the apex of a
+# real jump, at 40 deg — in three phases: pumped in phase with the arc, no input
+# at all, and pumped against it. Release height is the best the half-swing could
+# have produced, measured by re-flying the recorded release state, because height
+# on release is what a tower needs.
 #
-# WHAT THE MEASUREMENT ACTUALLY FOUND, STATED PLAINLY: the swing's inability to
-# climb was L59(a)'s bug, not this number's. With air control projected onto the
-# rope's tangent, a pumped swing gains height at EVERY k above, 0.25 included
-# (2.52 m by its third half-swing, against 0.94 m for the same grip left alone).
-# Damping sets how MUCH and how fast it dies when you stop, not whether it works.
-# So 0.12 is not a rescue; it is the point on the trade where:
-#   * the pumped release is worth 2.76 m — +9.3 % over 0.25 — and reaches it in
-#     TWO half-swings instead of three,
-#   * an undriven swing still visibly dies (48.7 deg -> 23.0 deg over 8 half
-#     swings), so hanging idle is still punished. Note this criterion could not
-#     have been failed from here anyway: at k = 0 EXACTLY, the undriven arc still
-#     decays 53.1 deg -> 37.7 deg, because Player.DAMP = 5 (the rope's own radial
-#     damper, invariant under the rescale) keeps bleeding a swing that this knob
-#     no longer touches. "Frictionless and perpetual" is not reachable through
-#     damp_effective; it would take Player.DAMP as well,
-#   * the pumped arc settles at ~104 deg. It goes past horizontal at every k;
-#     by 0.06 it is 114 deg, which is a frog looping above its own anchor on a
-#     slack rope rather than a swing you can aim,
-#   * L16's clamp becomes what shapes a long fall instead of the damping. Both
-#     clamps are reached at every k in the sweep, but WHEN moves a lot: free fall
-#     touches 1200 px/s at 4.84 s at k = 0.25 and at 3.42 s at 0.12, and a 3 s
-#     drop reads 893.4 px/s against 1066.3. Below the clamp the fall curve is
-#     shaped by whichever is smaller, and at 0.25 that was still linear_damp
-#     doing the double duty L16 was written to take off it.
+#    k      pumped release, m    pumped arc, deg          undriven arc      free fall
+#           H1     H4     H6     turning points           T1 deg  halves    t to 1200
+#                                                                 to die
+#    0.000  2.954  4.972  5.451  77 115 119 104 (loops)   39.7    never      2.81 s
+#    0.100  2.664  5.053  4.835  72  98 121  91 115 105   35.8      16       3.30 s
+#    0.120  2.610  4.885  4.979  71  95 116 101 119  95   35.1      13       3.42 s
+#    0.160  2.506  4.643  4.671  69  91 107 110 107 111   33.7      11       3.73 s
+#    0.200  2.408  4.517  4.476  67  87 100 107 105 106   32.4       9       4.13 s
+#    0.250  2.290  4.097  4.252  64  82  93  99 102 102   30.8       7       4.84 s  <- shipped
+#    0.280  2.222  3.846  4.057  63  79  89  94  97  98   29.9       7       5.51 s
+#    0.320  2.136  3.553  3.731  61  76  84  89  91  92   28.7       6       7.15 s
+# ("halves to die" = half-swings before an undriven arc first turns under 8 deg.
+#  The 0.250 row was measured twice, in two processes running at once, and came
+#  back bit-for-bit identical.)
+#
+# WHAT THE MEASUREMENT FOUND, STATED PLAINLY: with a rigid rope the pump is not
+# in danger from ANY of these. A competent pump is worth 3.5-5.0 m of release
+# height by its fourth half-swing at every k in the sweep — against 0.64-1.25 m
+# for the same grip left alone — where the spring managed 2.76 m at its best.
+# Damping is no longer deciding whether the swing works. It is deciding two other
+# things, and they pull in opposite directions:
+#   * HOW LONG AN UNTOUCHED SWING LASTS. At the old 0.12 it takes 13 half-swings
+#     (22.1 s) to fall under 8 deg, which makes hanging on the rope a rest state.
+#     At 0.25 it is 7 half-swings (12.0 s), and it is visibly dying long before —
+#     30.8 -> 24.2 -> 19.1 -> 15.1 deg.
+#   * WHETHER A PUMPED ARC HAS A CEILING AT ALL. This is the finding the spring-era
+#     sweep could not have made. At 0.25 the pumped turning points climb and then
+#     CONVERGE (64 -> 82 -> 93 -> 99 -> 102 -> 102 deg): the pump saturates against
+#     the damping at a repeatable amplitude a player can learn and aim from. Below
+#     about 0.16 no such steady state exists — the pump keeps winning until the
+#     rope goes slack over the top, and the sequence stops repeating (0.12 reads
+#     71, 95, 116, 101, 119, 95; k = 0 loops the anchor outright at 179.7 deg and
+#     the run has to be stopped). Arc discipline, not height, is what rules out
+#     the bottom of this table.
+# and it is fenced above by a THIRD thing:
+#   * L16 MUST STILL OWN THE FALL. The free clamp is only reachable while
+#     g/k > 1200, i.e. k < 0.35256, and the approach is not gentle: the fall
+#     reaches 1200 px/s at 4.84 s at k = 0.25, 5.51 s at 0.28 and 7.15 s at 0.32,
+#     out of a fall that a tower gives you maybe 8 s of. 0.25 is the knee.
+#
+# So 0.25 is the highest k that still buys anything and the lowest that buys
+# everything: one more step up (0.28) does not kill an undriven swing any sooner
+# (7 half-swings either way) but costs 6 % of the pumped release and 0.67 s of
+# terminal-velocity approach, and one step down (0.20) buys 10 % more height for
+# two more half-swings of hanging and an arc that overshoots to 107 deg instead of
+# settling at 102.
+#
+# WHAT DAMPING CANNOT DO, SO THAT NOBODY LOOKS FOR IT HERE. If an undriven swing
+# dying in 7 half-swings is still too slow, this key cannot fix it: the L16
+# ceiling caps it at 0.35, which is worth 6 half-swings. A swing that dies in
+# three needs a knob that is not isotropic — a tangential-only drag applied while
+# attached, in Player._integrate_forces beside the constraint — which would also
+# let the FALL keep a low damping instead of paying for the swing's decay. That is
+# a Player.gd change and it is not this key.
 #
 # NOT TUNED TO ONE ROPE. Re-run at a near-MAX_LEN rope (152.0 px, `--rope=152`)
-# the same 0.12 gives 3.537 m by half-swing 4 against 1.011 m for no input, arc
-# 108.8 deg, all thirteen assertions passing. Longer rope, more height, same
-# shape — the pick is not an artefact of the 121.4 px fixture.
+# the same 0.25 gives 4.495 m by half-swing 4 against 0.534 m for no input (8.42 x
+# rather than 5.77 x), a pumped arc that converges the same way on 98.9 deg, and
+# an undriven swing dead in the same 7 half-swings. Longer rope, more height,
+# same shape — the pick is not an artefact of the 121.4 px fixture.
 #
 # AND IT IS ABOVE THE SPACE DEFAULT ON PURPOSE. 0.10 is the floor reachable from
 # this file: below it, Godot's COMBINE mode means project.godot's
 # physics/2d/default_linear_damp has to come down in the same commit (or the body
 # switch to DAMP_MODE_REPLACE), and Player._ready push_warnings and clamps rather
-# than silently reading high. 0.12 leaves the body a real 0.02 share, so the game
-# is not one edit to project.godot away from a different swing — which exactly
-# 0.10 would have been.
+# than silently reading high. 0.25 leaves the body a real 0.15 share, so the game
+# is not one edit to project.godot away from a different swing.
 #
-# L60: every pre-L59 measurement dies with this number. Apex, airtime, the fall
+# L60: every pre-L61 measurement dies with this number. Apex, airtime, the fall
 # curve and lateral authority are re-timed TOGETHER because damping is isotropic
 # — moveset.json, §4.3.2's envelope table and §4.5.1's X(dt) = 1.8364*dt - 0.474
 # all have to be re-taken, not scaled.
-@export var damp_effective: float = 0.12      # T⁻¹ — combined isotropic linear damping
+#
+# AND ONE OF THEM COMES BACK. tests/swing_energy.gd measures its own launch jump
+# to place the fixture, so it reads the full-hold apex at whatever k is shipped:
+# 51.90 px at 0.12 and 49.78 px at 0.25. The frozen baseline (docs/COORDINATES.md,
+# §7's 3.111593 cells = 49.785482 px) was taken when the damping WAS 0.25, so
+# L59(b)'s drop to 0.12 had quietly inflated the jump by 4.3 % — 3.244 cells
+# against the 3.111593 the shaft arithmetic is authored on — and nothing caught it
+# because tests/run_tests.gd's apex window is 46.15-67.31 px, wide enough to
+# swallow it. Going back to 0.25 puts the apex back on the frozen number. (The two
+# harnesses do not measure the same floor: swing_energy jumps off a bare 16 px
+# plate and reads 49.78 px, run_tests jumps off the world's own tiles and reads
+# 49.36 px at this k. The 4 % that moved with the damping is the claim; the 0.9 %
+# between fixtures is not, and neither is re-measured here.)
+@export var damp_effective: float = 0.25      # T⁻¹ — combined isotropic linear damping
 
 # ---- ROPE REEL-IN / PAY-OUT (L12 verb 6) ----
 # rest_len becomes a state variable the player drives on held keys, at
