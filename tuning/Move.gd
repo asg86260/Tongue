@@ -141,6 +141,11 @@ extends Resource
 # not a second copy of it). Bounded below so you cannot reel to zero and sit
 # inside the anchor, and above by grab_len so CAP_STIFFEN keeps its meaning as
 # the rope's hard cap.
+# L61: the rope is RIGID, so a mantle needs a TAUT rope rather than the spring's
+# rest_len_min + l_lag annulus. This is the numerical slop allowed on |body-anchor|
+# vs grab_len when testing tautness -- one tick of travel at terminal, rounded up.
+@export var mantle_taut_slop: float = 12.5    # L - tautness tolerance for the mantle test
+
 @export var rest_len_min: float = 16.0        # L — 1 cell. With F3's l_lag (1.005 cells)
                                               #     the body still ends a cell short of the
                                               #     anchor: "you never reach the anchor".

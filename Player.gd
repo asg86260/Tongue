@@ -14,11 +14,9 @@ extends RigidBody2D
 # a = 0 and are INVARIANT; times and ratios are invariant. Do not "finish the
 # job" by dividing the ones left alone.
 const MAX_LEN := 153.846154   # L — hard cap on how far the tongue can reach to stick
-const SPRING_K := 55.0       # M·T⁻² — INVARIANT. Pull force per px of stretch (elastic tongue)
-const DAMP := 5.0            # M·T⁻¹ — INVARIANT. Radial damping (kills jitter/bounce)
-const CONTRACT_SPEED := 92.307692 # L·T⁻¹ px/sec the tongue reels in after sticking
-const PULL_FACTOR := 0.60    # — reels in to this fraction of grab length
-const CAP_STIFFEN := 5.0     # — rope gets this much stiffer past its max (grab) length
+# The rope is RIGID (L61): no SPRING_K / DAMP / PULL_FACTOR / CAP_STIFFEN, and no
+# CONTRACT_SPEED, because an inextensible rope has no length for the player to drive.
+# The constraint lives in _integrate_forces; see the comment there for why.
 const AIR_NUDGE := 146.153846 # M·L·T⁻² small left/right air control while swinging
 const AIR_STRAFE_MAX := 73.076923 # L·T⁻¹ cap on horizontal speed strafing can build in free air
 const BODY_MASS := 1.0       # M — INVARIANT (mass is held fixed; that is what makes force scale like length)
@@ -114,7 +112,6 @@ var buffer_left := 0        # ticks a jump press stays live looking for ground
 var jump_cut_armed := false # this rise came from a jump and has not been cut short yet
 # ---- dive / rope / mantle state ----
 var diving := false         # holding dive in free air: heavier gravity + the 45 m/s clamp
-var reel_manual := false    # the player has driven rest_len on THIS grip; stop auto-reeling
 var _ccd_rearm := 0         # ticks of CCD parking left across a mantle teleport
 # ---- tile surfaces (painted per-tile via TileSet custom data "surface") ----
 var ground_hit := {}     # last downward ground raycast result ({} when airborne)
@@ -184,9 +181,30 @@ func _ready() -> void:
 # is on vy only: raising linear_damp instead would be isotropic and would re-time
 # every swing.
 func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
+	# L16 terminal velocity: an explicit clamp AFTER integration, never damping
+	# (damping is isotropic and would re-time every swing).
 	var vmax: float = MOVE.v_term_dive if diving else MOVE.v_term
 	if state.linear_velocity.y > vmax:
 		state.linear_velocity.y = vmax
+
+	# L61 THE ROPE CONSTRAINT, applied last so it always wins.
+	# It lives here and not in _physics_process because Godot's solver owns the
+	# transform during the step: a `global_position =` written from _physics_process
+	# is discarded and the body just falls. That mistake produced a 0-degree arc
+	# and NaN release heights on the first attempt at this change.
+	if not attached:
+		return
+	var xf := state.transform
+	var to_anchor := anchor - xf.origin
+	var dist := to_anchor.length()
+	if dist <= grab_len or dist < 0.01:
+		return                                    # slack rope: a rope, not a rod
+	var ndir := to_anchor / dist                 # body -> anchor
+	xf.origin = anchor - ndir * grab_len         # put the body back ON the circle
+	state.transform = xf
+	var v_radial := state.linear_velocity.dot(ndir)
+	if v_radial < 0.0:                           # only when moving AWAY from the anchor
+		state.linear_velocity -= ndir * v_radial  # cancel exactly that component
 
 # load a frog sheet as a normally-imported texture (cached). Using load() instead of
 # Image.load_from_file means it works in exported builds AND doesn't spam import warnings.
@@ -375,7 +393,6 @@ func _anchor_along(dir: Vector2, max_t: float) -> Vector2:
 # what it was at 1000.
 func _end_grip() -> void:
 	attached = false
-	reel_manual = false
 	tstate = 3           # the tongue snaps back from wherever it was
 
 # THE PLAYER let go. The tongue was spent when it was fired.
@@ -410,7 +427,9 @@ func _mantle_target() -> Vector2:
 	# The inner wall is rest_len_min + l_lag: F3 says you never reach the anchor,
 	# you reach one cell short of it, and that is what hands off to this verb.
 	var r := global_position.distance_to(anchor)
-	if r < MOVE.rest_len_min + MOVE.l_lag or r > grab_len or r < rest_len:
+	# L61: the rope is inextensible, so a mantle simply requires a TAUT rope --
+	# the spring's rest_len_min + l_lag annulus no longer exists.
+	if r < grab_len - MOVE.mantle_taut_slop or r > grab_len + MOVE.mantle_taut_slop:
 		return Vector2.INF
 	# Find the lip by sampling downward rays across the horizontal band. The ray's
 	# own extent IS F4's Δy test, with Δy = body − lip: the band [−h_up, +h_down]
@@ -502,6 +521,24 @@ func _do_mantle(target: Vector2) -> void:
 	controller.add_shake(1.346154)
 	controller.play_sfx("hop")
 
+# THE ROPE CONSTRAINT (rigid, owner ruling 2026-08-13 from playtest).
+#
+# This MUST live in _integrate_forces, not _physics_process: Godot's solver owns
+# the transform during the step, so a `global_position =` written from
+# _physics_process is discarded and the body simply falls. That mistake produced
+# a 0-degree arc and NaN release heights on the first attempt.
+#
+# The tongue is INEXTENSIBLE at `grab_len` and its length never changes while
+# attached. It replaced a spring (SPRING_K/DAMP/PULL_FACTOR), which could not
+# build momentum: tension peaks at the bottom of the arc, exactly where the
+# player pumps, so the work went into stretch rather than angular momentum, came
+# back radially where it does nothing for a swing, and was then eaten by the
+# radial damper. A constraint force is perpendicular to motion along the circle,
+# so it does no work and tangential input becomes angular momentum that STAYS.
+#
+# Rope, not rod: inside the circle it is slack and does nothing, so you fall
+# freely until it comes taut. Attaching with speed whips you around the anchor --
+# the radial component is cancelled, the tangential component is kept in full.
 func _physics_process(delta: float) -> void:
 	if not active:
 		diving = false
@@ -602,7 +639,6 @@ func _physics_process(delta: float) -> void:
 				elif tlen >= d:    # tip reached the target -> now it sticks
 					grab_len = d
 					rest_len = grab_len
-					reel_manual = false  # this grip starts on the automatic settle
 					attached = true
 					attach_t = 0.0       # start the Ruins crumble clock for this grip
 					tstate = 2
@@ -646,38 +682,7 @@ func _physics_process(delta: float) -> void:
 			if grab_len > MAX_LEN:
 				break_grip()
 	if attached:
-		# ROPE REEL-IN / PAY-OUT (L12 verb 6). rest_len is a state variable the
-		# player drives at CONTRACT_SPEED (= §4.3.2a F3's v_reel, the same number).
-		# Bounds: rest_len_min below, so you can never reel to zero and sit inside
-		# the anchor — with F3's l_lag the body still hangs a cell short of it —
-		# and grab_len above, so CAP_STIFFEN keeps its meaning as the rope's cap.
-		# The first touch of either key takes this grip off the automatic settle
-		# for good: PULL_FACTOR is the default, not a spring the player fights.
-		var reel := 0.0
-		if Input.is_action_pressed("reel_in"):
-			reel -= 1.0
-		if Input.is_action_pressed("reel_out"):
-			reel += 1.0
-		if reel != 0.0:
-			reel_manual = true
-			rest_len = clampf(rest_len + reel * CONTRACT_SPEED * delta,
-				minf(MOVE.rest_len_min, grab_len), grab_len)
-		elif not reel_manual:
-			# the tongue gently retracts toward a fraction of the grab length (pulls in "a little")
-			rest_len = move_toward(rest_len, grab_len * PULL_FACTOR, CONTRACT_SPEED * delta)
-		# elastic pull toward the anchor (springy, with give)
-		var to_anchor := anchor - global_position
-		var dist := to_anchor.length()
-		if dist > 0.01:
-			var ndir := to_anchor / dist
-			var stretch := dist - rest_len
-			if stretch > 0.0:
-				# stiffen hard past the max (grab) length so it behaves like a rope cap
-				var k := SPRING_K
-				if dist > grab_len:
-					k *= CAP_STIFFEN
-				var v_radial := linear_velocity.dot(ndir)
-				apply_central_force(ndir * (stretch * k) - ndir * (v_radial * DAMP))
+		rest_len = grab_len   # rope is inextensible; kept in sync for _draw and the sag gimmick
 
 	# horizontal input
 	var ix := 0.0

@@ -254,7 +254,7 @@ func _teleport(pos: Vector2, vel := Vector2.ZERO) -> void:
 	PhysicsServer2D.body_set_state(player.get_rid(), PhysicsServer2D.BODY_STATE_ANGULAR_VELOCITY, 0.0)
 
 func _all_up() -> void:
-	for a in ["move_left", "move_right", "jump", "fire", "dive", "reel_in", "reel_out"]:
+	for a in ["move_left", "move_right", "jump", "fire", "dive"]:
 		Input.action_release(a)
 
 func _reset_tongue() -> void:
