@@ -41,8 +41,20 @@ extends Resource
 # conversions of any pre-rescale number. Applied as an explicit clamp on vy in
 # _integrate_forces, i.e. AFTER the engine integrates — never by raising
 # linear_damp, which is isotropic and would re-time every swing.
+# ---- THE LATCH PULL-IN (restored 2026-08-15 from playtest) ----
+# When the tongue bites, the rope REELS ITSELF IN to `pull_factor` of the length
+# it grabbed at, over `pull_speed`. The rope is rigid the whole time -- this
+# shortens grab_len, it never stretches. Shortening a rope under tension is
+# parametric pumping: it ADDS energy, unlike the spring it replaced, which stored
+# the pump as stretch and let the radial damper eat it.
+# pull_factor 0.82 is deliberately gentler than the old spring's 0.60: at 0.60 a
+# long grab hauled you two thirds of the way to the anchor and killed the arc.
+@export var pull_factor: float = 0.82         # - fraction of grab length to reel to
+@export var pull_speed: float = 260.0         # L*T^-1 px/s the rope shortens after a latch
+@export var pull_len_min: float = 40.0        # L - 2.5 cells; never reel shorter than this
+
 @export var v_term: float = 1200.0            # L·T⁻¹ — 30 m/s normal terminal
-@export var v_term_dive: float = 1800.0       # L·T⁻¹ — 45 m/s diving terminal
+# v_term_dive and dive_gravity_scale retired 2026-08-15 with the dive verb.
 # RE-STATED FOR L61's k = 0.25. At k = 0.25 the natural terminal g/k is
 # 423.076923/0.25 = 1692.31 px/s: ABOVE the 1200 free clamp, so L16 owns a normal
 # fall, but BELOW the 1800 dive clamp, so the dive clamp is NOT reachable on
@@ -54,7 +66,6 @@ extends Resource
 # THE CEILING THIS PUTS ON THE DAMPING IS HARD: the free clamp needs g/k > 1200,
 # i.e. k < 0.35256. Above that no fall ever reaches 1200 px/s and linear_damp has
 # quietly taken terminal velocity back off L16.
-@export var dive_gravity_scale: float = 2.2   # — multiplier on gravity while diving
 
 # ---- SWING DAMPING (L59(b), RE-SWEPT FOR L61'S RIGID ROPE) — UNDER TEST ----
 # THIS IS THE EFFECTIVE, COMBINED linear damping the body feels, not the body's

@@ -104,6 +104,7 @@ func aim_point() -> Vector2:
 	return get_global_mouse_position() if aim_override.x == INF else aim_override
 var jump_was := false
 var has_tongue := true   # one tongue per airtime; SPENT ON FIRE (L14), recharges on ground
+var pull_target := 0.0      # grab_len reels down to this after a latch (the pull-in)
 var attach_t := 0.0      # how long the current grip has held (crumble-grip zones)
 var gtime := 0.0         # gameplay clock (wind gusts)
 # ---- L41 tick counters. PHYSICS TICKS, never seconds and never frames. ----
@@ -111,7 +112,6 @@ var coyote_left := 0        # ticks of coyote time left (refilled to MOVE.coyote
 var buffer_left := 0        # ticks a jump press stays live looking for ground
 var jump_cut_armed := false # this rise came from a jump and has not been cut short yet
 # ---- dive / rope / mantle state ----
-var diving := false         # holding dive in free air: heavier gravity + the 45 m/s clamp
 var _ccd_rearm := 0         # ticks of CCD parking left across a mantle teleport
 # ---- tile surfaces (painted per-tile via TileSet custom data "surface") ----
 var ground_hit := {}     # last downward ground raycast result ({} when airborne)
@@ -183,7 +183,7 @@ func _ready() -> void:
 func _integrate_forces(state: PhysicsDirectBodyState2D) -> void:
 	# L16 terminal velocity: an explicit clamp AFTER integration, never damping
 	# (damping is isotropic and would re-time every swing).
-	var vmax: float = MOVE.v_term_dive if diving else MOVE.v_term
+	var vmax: float = MOVE.v_term
 	if state.linear_velocity.y > vmax:
 		state.linear_velocity.y = vmax
 
@@ -541,7 +541,6 @@ func _do_mantle(target: Vector2) -> void:
 # the radial component is cancelled, the tangential component is kept in full.
 func _physics_process(delta: float) -> void:
 	if not active:
-		diving = false
 		gravity_scale = 1.0
 		return
 
@@ -590,8 +589,9 @@ func _physics_process(delta: float) -> void:
 	# the trajectory, and on the ground there is nothing to fall through. The
 	# gravity raise is what makes L16's 45 m/s clamp reachable at all — natural
 	# terminal is g/k = 42.3 m/s, below the clamp.
-	diving = Input.is_action_pressed("dive") and not grounded and not attached
-	gravity_scale = MOVE.dive_gravity_scale if diving else 1.0
+	# DIVE CUT 2026-08-15 (owner: "the dive is bad, get rid of that"). L12 is five
+	# verbs now. gravity_scale stays 1.0 and L16's single terminal clamp does the
+	# fall; there is no second, faster terminal to reach.
 
 	# CRUMBLE floors: standing on a marked tile starts its collapse (rumble = telegraph)
 	if ground_surface == "crumble":
@@ -639,6 +639,7 @@ func _physics_process(delta: float) -> void:
 				elif tlen >= d:    # tip reached the target -> now it sticks
 					grab_len = d
 					rest_len = grab_len
+					pull_target = maxf(d * MOVE.pull_factor, MOVE.pull_len_min)
 					attached = true
 					attach_t = 0.0       # start the Ruins crumble clock for this grip
 					tstate = 2
@@ -682,6 +683,19 @@ func _physics_process(delta: float) -> void:
 			if grab_len > MAX_LEN:
 				break_grip()
 	if attached:
+		# THE LATCH PULL-IN (restored 2026-08-15 from playtest: the rigid rope alone
+		# "feels worse than the first iteration ... where the tongue shrinks a bit
+		# after latching, pulling you up a bit").
+		#
+		# The rope is STILL rigid at every instant -- this shortens grab_len itself,
+		# it does not stretch. That distinction is the whole point: the old spring
+		# and the old auto-reel were separate mechanisms and only the SPRING was bad.
+		# A spring stores your pump as stretch, returns it radially where it does
+		# nothing for a swing, and lets the radial damper eat it. SHORTENING a rope
+		# under tension is the opposite -- it is parametric pumping, and it ADDS
+		# energy. It also just feels good: the tongue bites and hauls you in.
+		if grab_len > pull_target:
+			grab_len = maxf(pull_target, grab_len - MOVE.pull_speed * delta)
 		rest_len = grab_len   # rope is inextensible; kept in sync for _draw and the sag gimmick
 
 	# horizontal input

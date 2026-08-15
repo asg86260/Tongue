@@ -200,11 +200,10 @@ func _law_tests() -> void:
 	#     S <  V : attach needs cos(theta) >= sqrt(1 - S^2/V^2); the grab cone
 	#              collapses to a wedge around straight-down and R_perp is undefined
 	#     S >  V : R_perp(V) = MAX_LEN * sqrt(1 - V^2/S^2)
-	# and L45 requires R_perp(V_dive) >= 0.80 * MAX_LEN. Checked at BOTH terminal
-	# velocities because the dive corner passing does not imply the normal one: it
-	# is the binding constraint, but the shipped S = 1000 failed both (S < V at
-	# 1200 AND 1800, i.e. L19's recovery grabs could not physically fire).
-	for V: float in [MOVE.v_term, MOVE.v_term_dive]:
+	# and L45 requires R_perp(V) >= 0.80 * MAX_LEN. The dive verb was cut on
+	# 2026-08-15, so there is one terminal velocity left; the shipped S = 1000
+	# failed even this one (S < V, i.e. L19's recovery grabs could not fire).
+	for V: float in [MOVE.v_term]:
 		var frac := 1.0 - (V * V) / (S * S)
 		if frac <= 0.0:
 			_ok(false, "L45: TONGUE_SPEED %.0f < fall speed %.0f — grab cone collapses to %.1f deg off straight-down, R_perp undefined"

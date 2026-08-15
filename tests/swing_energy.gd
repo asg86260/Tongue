@@ -328,7 +328,7 @@ func _teleport(pos: Vector2, vel := Vector2.ZERO) -> void:
 	PhysicsServer2D.body_set_state(player.get_rid(), PhysicsServer2D.BODY_STATE_ANGULAR_VELOCITY, 0.0)
 
 func _all_up() -> void:
-	for a in ["move_left", "move_right", "jump", "fire", "dive"]:
+	for a in ["move_left", "move_right", "jump", "fire"]:
 		Input.action_release(a)
 
 func _reset_tongue() -> void:
@@ -348,7 +348,6 @@ func _reset_tongue() -> void:
 	player.buffer_left = 0
 	player.coyote_left = 0
 	player.jump_cut_armed = false
-	player.diving = false
 
 # THE ONE KNOB. `k` is the EFFECTIVE combined damping, exactly as
 # MOVE.damp_effective means it, so a sweep value and a shipped value are the same
@@ -697,7 +696,7 @@ const FALL_S := 8.0            # T — a tower fall is long; 3 s is not long eno
 
 func _fall_row(k: float) -> Dictionary:
 	var row := {}
-	for dive in [false, true]:
+	for dive in [false]:
 		_all_up()
 		_reset_tongue()
 		# PARK AT REST FIRST, RE-STAMPING EVERY TICK. A single teleport is not
@@ -711,8 +710,6 @@ func _fall_row(k: float) -> Dictionary:
 			_teleport(start, Vector2.ZERO)
 			await physics_frame
 		_teleport(start, Vector2.ZERO)
-		if dive:
-			Input.action_press("dive")
 		# off the SERVER, not the node: RigidBody2D's cached linear_velocity is a
 		# frame behind a body_set_state write, so the node would report the tick
 		# of gravity the parking loop just undid rather than the real start.
@@ -723,7 +720,7 @@ func _fall_row(k: float) -> Dictionary:
 		var t_to_99 := -1
 		var v3 := 0.0
 		var fell3 := 0.0
-		var target: float = (MOVE.v_term_dive if dive else MOVE.v_term)
+		var target: float = MOVE.v_term
 		var at3 := int(round(3.0 / dt))
 		var ticks := int(round(FALL_S / dt))
 		# TIME COMES OFF Engine.get_physics_frames(), NOT off the await count. One
@@ -748,8 +745,8 @@ func _fall_row(k: float) -> Dictionary:
 		var fell: float = player.global_position.y - y0
 		_all_up()
 		var g: float = float(ProjectSettings.get_setting("physics/2d/default_gravity")) \
-			* (MOVE.dive_gravity_scale if dive else 1.0)
-		row["dive" if dive else "free"] = {
+
+		row["free"] = {
 			"v_terminal_px_s": vmax, "clamp_px_s": target,
 			"clamp_binds": vmax <= target + 1e-6,
 			"clamp_reached": t_to_99 > 0,
@@ -769,7 +766,7 @@ func _fall_table(ks: Array) -> void:
 	for k in ks:
 		_set_damp(float(k))
 		var r := await _fall_row(float(k))
-		for m in ["free", "dive"]:
+		for m in ["free"]:
 			var d: Dictionary = r[m]
 			var note := ""
 			if not bool(d["clamp_binds"]):
@@ -1016,13 +1013,12 @@ func _accept() -> void:
 	#     duty L16 was written to take over. This is the CEILING on damp_effective:
 	#     the free clamp needs g/k > 1200, i.e. k < 0.3526.
 	var fall: Dictionary = c["fall"]
-	_ok(bool(fall["free"]["clamp_binds"]) and bool(fall["dive"]["clamp_binds"]),
-		"L16 OWNS THE FALL: terminal %.1f / %.1f px/s against clamps %.0f / %.0f"
-		% [fall["free"]["v_terminal_px_s"], fall["dive"]["v_terminal_px_s"],
-			MOVE.v_term, MOVE.v_term_dive])
-	_ok(bool(fall["free"]["clamp_reached"]) and bool(fall["dive"]["clamp_reached"]),
-		"...and the clamp is REACHED, not merely respected (%.2f s free, %.2f s diving, in a %.0f s fall)"
-		% [fall["free"]["s_to_99pc"], fall["dive"]["s_to_99pc"], FALL_S])
+	_ok(bool(fall["free"]["clamp_binds"]),
+		"L16 OWNS THE FALL: terminal %.1f px/s against the %.0f clamp"
+		% [fall["free"]["v_terminal_px_s"], MOVE.v_term])
+	_ok(bool(fall["free"]["clamp_reached"]),
+		"...and the clamp is REACHED, not merely respected (%.2f s in a %.0f s fall)"
+		% [fall["free"]["s_to_99pc"], FALL_S])
 
 	# the two damp modes must be the same physics at a k both can express, or the
 	# sweep's sub-space-default rows would not be comparable with the rest.

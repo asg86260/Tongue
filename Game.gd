@@ -635,4 +635,4 @@ func _process(d: float) -> void:
 			return
 		var clock := "ready — leave the ground to start" if not run_started else "%.2fs" % run_time
 		var banner := "★ NEW BEST ★\n" if best_flash > 0.0 else ""
-		label.text = "%sTONGUE   (%d fps)   %s   flies %d/%d\nLMB tongue (hold)  |  A/D run, and PUMP with your swing  |  SPACE jump (hold=higher)  |  S dive  |  R reset  |  F cam  |  1-%d warp\nHeight: %d   Best: %d   Tongue the fly at the top!" % [banner, Engine.get_frames_per_second(), clock, fly_count, fly_total, world.warp_points.size(), _height(), int(best)]
+		label.text = "%sTONGUE   (%d fps)   %s   flies %d/%d\nLMB tongue (hold)  |  A/D run, and PUMP with your swing  |  SPACE jump (hold=higher)  |  R reset  |  F cam  |  1-%d warp\nHeight: %d   Best: %d   Tongue the fly at the top!" % [banner, Engine.get_frames_per_second(), clock, fly_count, fly_total, world.warp_points.size(), _height(), int(best)]
