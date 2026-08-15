@@ -159,7 +159,7 @@ func _ready() -> void:
 	# low friction so swings slide off platform corners instead of snagging on them
 	# (ground movement is velocity-driven, so this doesn't make walking feel slippery)
 	var pm := PhysicsMaterial.new()
-	pm.friction = 0.0
+	pm.friction = MOVE.friction
 	pm.bounce = 0.0
 	physics_material_override = pm
 	max_contacts_reported = 4
@@ -274,10 +274,23 @@ func is_grounded() -> bool:
 	# Still correct against the chamfered box: the hull's flat bottom sits at
 	# +BODY_RADIUS and spans x = ±(BODY_RADIUS − CHAMFER), so x = 0 is on the sole
 	# and the ray clears the body's base by the same 3 px it did under the circle.
-	var q := PhysicsRayQueryParameters2D.create(from, from + Vector2(0, BODY_RADIUS + 3.0), 1)
-	q.exclude = [get_rid()]
-	ground_hit = space.intersect_ray(q)
-	return not ground_hit.is_empty()
+	# THREE RAYS, NOT ONE: centre, then each edge of the sole (2026-08-15).
+	# A single centre ray misses when you are stood on a tile CORNER with most of
+	# the sole overhanging, so the game called you airborne, ground control never
+	# engaged, and a frictionless chamfer slid you straight off. That is the
+	# "slipping off corners" report. The sole spans x = +/-(BODY_RADIUS - CHAMFER),
+	# so those are the outermost points that can actually be supported.
+	var sole: float = BODY_RADIUS - CHAMFER
+	for dx: float in [0.0, -sole, sole]:
+		var o := from + Vector2(dx, 0.0)
+		var q := PhysicsRayQueryParameters2D.create(o, o + Vector2(0, BODY_RADIUS + 3.0), 1)
+		q.exclude = [get_rid()]
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty():
+			ground_hit = hit          # centre wins when it hits; edges are the fallback
+			return true
+	ground_hit = {}
+	return false
 
 # which cell a physics hit landed on. Position-based (nudged 2px past the surface
 # along the normal) — body-RID mapping is unreliable with merged physics quadrants.
@@ -614,7 +627,15 @@ func _physics_process(delta: float) -> void:
 
 	# tongue travel
 	if tstate == 1:
-		tlen += TONGUE_SPEED * delta
+		# MAX_LEN IS A HARD CAP ON THE TIP, clamped at the source so no branch below
+		# can leak past it. Two real bugs came from not doing this:
+		#  - the whiff test set tstate = 3 without clamping, so the DRAWN tongue
+		#    overshot by a tick of travel (measured 1.083 x MAX_LEN)
+		#  - the whiff test lives in `else: (not thit)`, so once the ray had a target
+		#    nothing bounded the extension at all: the tip chased a receding anchor
+		#    along a stale aim_dir, which is the "tongue grows down to the ground"
+		#    report when latching a tile corner while falling.
+		tlen = minf(tlen + TONGUE_SPEED * delta, MAX_LEN)
 		var tip := mouth + aim_dir * tlen   # the tip as it shoots out
 		# FLY CATCH takes priority: if the tip reaches a fly, the tongue STOPS and
 		# snaps back carrying it. The shot was already paid for at the trigger
@@ -654,6 +675,18 @@ func _physics_process(delta: float) -> void:
 					controller.play_sfx("stick")
 			elif tlen >= MAX_LEN:  # whiffed -> snap back. Spent all the same (L14).
 				tstate = 3
+		# MAX_LEN IS A HARD CAP, WHETHER OR NOT THE RAY LATCHED SOMETHING.
+		# The whiff test above sits inside `else: (not thit)`, so once the fire ray
+		# had a target nothing bounded the extension: the tip chased a receding
+		# anchor along a STALE aim_dir and the tongue visibly grew past its own
+		# maximum -- measured at 1.083 x MAX_LEN when firing at a tile corner while
+		# falling, which is the "tongue grows down to the ground" report.
+		# A tongue that has run its full length without reaching the target has
+		# missed, and a miss is a spend like any other (L14).
+		# Ran its whole length without reaching the target: that is a miss, and a
+		# miss is a spend like any other (L14). Reached whether or not `thit` was set.
+		if tstate == 1 and tlen >= MAX_LEN:
+			tstate = 3
 	elif tstate == 3:
 		tlen -= TONGUE_SPEED * delta
 		if tlen <= 0.0:

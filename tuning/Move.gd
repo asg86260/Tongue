@@ -77,6 +77,26 @@ extends Resource
 # proportional pull now applies from 34 px (2.1 cells) up.
 @export var pull_len_min: float = 24.0        # L - 1.5 cells; never reel shorter than this
 
+# ---- GROUND FRICTION (2026-08-15) ----
+# MUST STAY 0.0, AND THAT IS MEASURED, NOT INHERITED. Raising it to 0.55 to chase
+# the "slipping off tiles and corners" report took the suite's ice check from
+# "ice 43 vs brick 200 px/s" to "ice 77 vs brick 77": physics friction does the
+# stopping, so ICE_TRACTION -- which works by scaling GROUND_ACCEL -- stops
+# mattering entirely and the Frozen Summit gimmick silently dies.
+#
+# Body friction is simply the wrong knob for that complaint. Grounded movement is
+# velocity-driven (Player writes linear_velocity.x every grounded tick), so friction
+# cannot help where the ground controller is already in charge -- measured
+# post-landing slide was 0.13 cells at 400 px/s even at 0.0. And where the
+# controller is NOT in charge, stood on a tile corner, the real bug was
+# is_grounded() firing a single centre ray that MISSED the corner, so the game
+# called you airborne. That is fixed with a three-ray sole check in Player.gd.
+#
+# It also has to stay low for L13's no-wall-cling rule and the shaft geometry's
+# wall-slide, both of which need a swing to SHED off a corner rather than snag.
+# Left tunable so the trade stays visible instead of being a buried literal.
+@export var friction: float = 0.0             # - PhysicsMaterial friction on the body
+
 @export var v_term: float = 1200.0            # L·T⁻¹ — 30 m/s normal terminal
 # v_term_dive and dive_gravity_scale retired 2026-08-15 with the dive verb.
 # RE-STATED FOR L61's k = 0.25. At k = 0.25 the natural terminal g/k is
