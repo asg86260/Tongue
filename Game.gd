@@ -450,19 +450,25 @@ func _draw_milestones() -> void:
 
 func _draw() -> void:
 	_draw_milestones()
-	# DRAW AT THE RENDER POSITION, NOT THE PHYSICS ONE (2026-08-15).
-	# With physics interpolation on, `global_position` is the PHYSICS transform,
-	# which steps at 144 Hz, while the frog SPRITE renders at the interpolated
-	# transform, which glides between those steps. Everything drawn here -- the
-	# tongue, the trail, the reach ring, the aim line -- would therefore be pinned
-	# to stepped coordinates while the frog it is attached to moves smoothly, so the
-	# tongue's origin detaches from the mouth by up to one tick of travel and the
-	# amount changes every frame. `vis_off` is the physics->render delta; anything
-	# derived from the body's position is shifted by it so the whole drawing moves
-	# with the sprite.
-	var bpos: Vector2 = (player.get_global_transform_interpolated() as Transform2D).origin
-	var vis_off: Vector2 = bpos - (player.global_position as Vector2)
-	var mouth: Vector2 = (player.mouth as Vector2) + vis_off
+	# Drawn at the PHYSICS position, which is one tick behind the frog sprite.
+	#
+	# The sprite is a child of the RigidBody2D so it renders at the INTERPOLATED
+	# transform; everything drawn here is in world space at the physics transform,
+	# which steps at 144 Hz. The two therefore differ by up to one tick of travel
+	# (~2.8 px at 400 px/s). Godot 4.7 exposes NO way to query an interpolated 2D
+	# transform from script -- RigidBody2D has only
+	# set/get_physics_interpolation_mode, is_physics_interpolated* and
+	# reset_physics_interpolation; get_global_transform_interpolated() is Node3D-only,
+	# and calling it here is what crashed on 2026-08-15.
+	#
+	# Fixing it properly means reparenting the body-relative drawing (tongue, trail,
+	# reach ring) under the player so it inherits the interpolated transform -- at
+	# the cost that world-space endpoints like the anchor would then need to be
+	# converted through the physics transform and would drift instead. Not worth it
+	# for one tick: the mouth end and the anchor end are at least consistent with
+	# each other this way.
+	var bpos: Vector2 = player.global_position
+	var mouth: Vector2 = player.mouth
 	var col := Color(0.95, 0.45, 0.55)
 	# speed trail: faded pixel ghost behind the body, brighter the faster you move
 	var trail := player.trail
