@@ -140,8 +140,20 @@ func _build_player() -> void:
 
 func _build_camera() -> void:
 	cam = Camera2D.new()
-	cam.position_smoothing_enabled = true
-	cam.position_smoothing_speed = 6.0
+	# NO position smoothing, and that is deliberate (2026-08-15, chasing residual
+	# camera jitter). Camera2D smoothing and physics interpolation are two separate
+	# smoothing systems and they fight: interpolation already smooths the body
+	# between the 144 Hz ticks, then smoothing chases that moving target in
+	# _process. With snap_2d_transforms_to_pixel on top, the smoothed camera
+	# approaches its target asymptotically, so it LINGERS on a rounding boundary and
+	# flickers between two whole-pixel positions instead of stepping cleanly through
+	# them. Following the interpolated body exactly gives monotone whole-pixel steps,
+	# which is what reads as smooth in a pixel-art game.
+	# If the hard follow feels too locked to the frog, the fix is a deadzone (let the
+	# frog move freely in a box before the camera responds), NOT smoothing -- a
+	# deadzone leaves the camera stationary most of the time instead of permanently
+	# converging on a sub-pixel target.
+	cam.position_smoothing_enabled = false
 	player.add_child(cam)
 	cam.make_current()
 	# detached free-cam lives on the scene root (god-mode inspection)
@@ -438,7 +450,19 @@ func _draw_milestones() -> void:
 
 func _draw() -> void:
 	_draw_milestones()
-	var bpos := player.global_position
+	# DRAW AT THE RENDER POSITION, NOT THE PHYSICS ONE (2026-08-15).
+	# With physics interpolation on, `global_position` is the PHYSICS transform,
+	# which steps at 144 Hz, while the frog SPRITE renders at the interpolated
+	# transform, which glides between those steps. Everything drawn here -- the
+	# tongue, the trail, the reach ring, the aim line -- would therefore be pinned
+	# to stepped coordinates while the frog it is attached to moves smoothly, so the
+	# tongue's origin detaches from the mouth by up to one tick of travel and the
+	# amount changes every frame. `vis_off` is the physics->render delta; anything
+	# derived from the body's position is shifted by it so the whole drawing moves
+	# with the sprite.
+	var bpos: Vector2 = (player.get_global_transform_interpolated() as Transform2D).origin
+	var vis_off: Vector2 = bpos - (player.global_position as Vector2)
+	var mouth: Vector2 = (player.mouth as Vector2) + vis_off
 	var col := Color(0.95, 0.45, 0.55)
 	# speed trail: faded pixel ghost behind the body, brighter the faster you move
 	var trail := player.trail
@@ -484,7 +508,7 @@ func _draw() -> void:
 		_pixel_dot(cpos, 1, Color(0.14, 0.14, 0.17))
 	# the carried fly: stuck to the tongue tip as it snaps back, wings buzzing in panic
 	if player.carrying and player.tstate == 3:
-		var mp := player.mouth + player.aim_dir * player.tlen
+		var mp := mouth + player.aim_dir * player.tlen
 		var mw: int = 1 if sin(flap * 60.0) > 0.0 else 2   # fast panicked flap
 		_pixel_dot(mp + Vector2(-1.923077, 0), mw, Color(0.85, 0.92, 1.0, 0.9))
 		_pixel_dot(mp + Vector2(1.923077, 0), mw, Color(0.85, 0.92, 1.0, 0.9))
@@ -504,9 +528,9 @@ func _draw() -> void:
 	# reach cap ring + aim line (only when idle AND you still have your tongue)
 	if player.tstate == 0 and not won and player.has_tongue:
 		_pixel_ring(bpos, player.MAX_LEN, Color(1, 1, 1, 0.16), 80)   # dotted reach guide
-		var dir := (player.aim_point() - player.mouth)
+		var dir := (player.aim_point() - mouth)
 		if dir.length() > 1.0:
-			_pixel_line_dotted(player.mouth, dir.normalized(), player.MAX_LEN, Color(1, 1, 1, 0.30), 2)
+			_pixel_line_dotted(mouth, dir.normalized(), player.MAX_LEN, Color(1, 1, 1, 0.30), 2)
 	# tongue
 	if player.tstate == 2:
 		# stretch makes the tongue thinner + brighter, like it's under tension
@@ -517,7 +541,7 @@ func _draw() -> void:
 		var tension: float = clamp(dist / max(player.grab_len, 1.0), 0.0, 1.0)
 		var w: float = lerp(2.692308, 1.153846, tension)
 		var tc := col.lerp(Color(1.0, 0.7, 0.8), tension)
-		_draw_tongue(player.mouth, player.anchor, tc, w)
+		_draw_tongue(mouth, player.anchor, tc, w)
 		_pixel_dot(player.anchor, 2, tc)
 		_pixel_dot(player.anchor, 1, Color(1, 1, 1, 0.9))   # sticky tip highlight
 		# crumbling-grip zones: the grip visibly cracks, shudders and sheds debris before it gives
@@ -534,10 +558,10 @@ func _draw() -> void:
 	elif player.tstate == 1 or player.tstate == 3:
 		var tip: Vector2
 		if player.thit and player.tstate == 1:
-			tip = player.mouth + (player.anchor - player.mouth).normalized() * min(player.tlen, player.mouth.distance_to(player.anchor))
+			tip = mouth + (player.anchor - mouth).normalized() * min(player.tlen, mouth.distance_to(player.anchor))
 		else:
-			tip = player.mouth + player.aim_dir * player.tlen
-		_draw_tongue(player.mouth, tip, col, 1.923077)
+			tip = mouth + player.aim_dir * player.tlen
+		_draw_tongue(mouth, tip, col, 1.923077)
 		_pixel_dot(tip, 2, col)
 
 # the tongue, rasterized into pixel blocks sized to match the frog's pixels (PIX = 1.0
