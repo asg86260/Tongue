@@ -139,22 +139,24 @@ func _build_player() -> void:
 	start_y = player.position.y
 
 func _build_camera() -> void:
+	# PIXEL-SNAPPED CAMERA, and it is NOT a child of the player (2026-08-15).
+	#
+	# Measured: with the camera parented to the body, 89 of 89 sampled frames put
+	# the viewport's canvas transform on a FRACTIONAL pixel (-0.65, -0.11, -0.05,
+	# ...). At 480x270 upscaled 4x, a fractional base pixel means each source texel
+	# lands on 3, 4 or 5 device pixels depending on where it falls -- the whole
+	# screen crawls. `snap_2d_transforms_to_pixel` does not fix this: it snaps
+	# individual CanvasItems, never the camera's own transform.
+	#
+	# So the camera is standalone and its position is ROUNDED every frame. That
+	# requires reading the body's position, which is why physics interpolation is
+	# off (project.godot): Godot 4.7 exposes no way to read an interpolated 2D
+	# transform from script, so interpolation and a snapped camera are mutually
+	# exclusive. Interpolation was the wrong half of that trade -- it smooths motion
+	# the eye cannot resolve at 144 Hz, while sub-pixel crawl is visible at rest.
 	cam = Camera2D.new()
-	# NO position smoothing, and that is deliberate (2026-08-15, chasing residual
-	# camera jitter). Camera2D smoothing and physics interpolation are two separate
-	# smoothing systems and they fight: interpolation already smooths the body
-	# between the 144 Hz ticks, then smoothing chases that moving target in
-	# _process. With snap_2d_transforms_to_pixel on top, the smoothed camera
-	# approaches its target asymptotically, so it LINGERS on a rounding boundary and
-	# flickers between two whole-pixel positions instead of stepping cleanly through
-	# them. Following the interpolated body exactly gives monotone whole-pixel steps,
-	# which is what reads as smooth in a pixel-art game.
-	# If the hard follow feels too locked to the frog, the fix is a deadzone (let the
-	# frog move freely in a box before the camera responds), NOT smoothing -- a
-	# deadzone leaves the camera stationary most of the time instead of permanently
-	# converging on a sub-pixel target.
 	cam.position_smoothing_enabled = false
-	player.add_child(cam)
+	add_child(cam)
 	cam.make_current()
 	# detached free-cam lives on the scene root (god-mode inspection)
 	freecam = Camera2D.new()
@@ -626,6 +628,14 @@ func _pixel_line_dotted(from: Vector2, dir: Vector2, length: float, col: Color, 
 		var p := from + dir * (float(i) * pix)
 		draw_rect(Rect2(floor(p.x / pix) * pix, floor(p.y / pix) * pix, pix, pix), col, true)
 
+# The camera lands on WHOLE pixels or the whole screen crawls (see _build_camera).
+# Rounded every frame from the body's position; the shake offset is added on top
+# and is already integer, so the sum stays on the grid.
+func _track_camera() -> void:
+	if not cam or not player:
+		return
+	cam.global_position = (player.global_position as Vector2).round()
+
 # Camera shake, on the PHYSICS clock (it used to decay in _process, so the shake
 # ladder was frame-rate dependent). Amplitudes are the exact x 5/13 values, NOT
 # rounded to whole pixels: rounding the constants would send the crumble-floor
@@ -642,6 +652,7 @@ func _update_shake(d: float) -> void:
 		cam.offset = Vector2.ZERO
 
 func _process(d: float) -> void:
+	_track_camera()
 	best_flash = max(best_flash - d, 0.0)
 	queue_redraw()
 

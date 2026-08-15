@@ -105,6 +105,8 @@ func aim_point() -> Vector2:
 var jump_was := false
 var has_tongue := true   # one tongue per airtime; SPENT ON FIRE (L14), recharges on ground
 var pull_target := 0.0      # grab_len reels down to this after a latch (the pull-in)
+var pull_from := 0.0        # the length it started reeling from
+var pull_t := 0.0           # 0..1 progress through the pull, eased
 var attach_t := 0.0      # how long the current grip has held (crumble-grip zones)
 var gtime := 0.0         # gameplay clock (wind gusts)
 # ---- L41 tick counters. PHYSICS TICKS, never seconds and never frames. ----
@@ -643,6 +645,8 @@ func _physics_process(delta: float) -> void:
 					# hauls proportionally more, a long grab buys reach instead.
 					var reel: float = minf((1.0 - MOVE.pull_factor) * d, MOVE.pull_max)
 					pull_target = maxf(d - reel, MOVE.pull_len_min)
+					pull_from = d
+					pull_t = 0.0
 					attached = true
 					attach_t = 0.0       # start the Ruins crumble clock for this grip
 					tstate = 2
@@ -697,8 +701,17 @@ func _physics_process(delta: float) -> void:
 		# nothing for a swing, and lets the radial damper eat it. SHORTENING a rope
 		# under tension is the opposite -- it is parametric pumping, and it ADDS
 		# energy. It also just feels good: the tongue bites and hauls you in.
-		if grab_len > pull_target:
-			grab_len = maxf(pull_target, grab_len - MOVE.pull_speed * delta)
+		# EASED, not linear (2026-08-15: "it should pull then hold at the new length").
+		# A constant-speed reel starts at full speed and stops dead, which is what
+		# read as a snap. This runs a fixed-duration ease-out instead: the yank is
+		# strongest at the bite and decelerates into the hold, so the rope arrives
+		# at its new length rather than arriving AND stopping in the same tick.
+		# Fixed duration, not fixed speed, so every grab settles on the same rhythm
+		# and a long haul does not take proportionally longer to become predictable.
+		if pull_t < 1.0:
+			pull_t = minf(1.0, pull_t + delta / MOVE.pull_time)
+			var e: float = 1.0 - pow(1.0 - pull_t, 3.0)   # ease-out cubic
+			grab_len = lerpf(pull_from, pull_target, e)
 		rest_len = grab_len   # rope is inextensible; kept in sync for _draw and the sag gimmick
 
 	# horizontal input
