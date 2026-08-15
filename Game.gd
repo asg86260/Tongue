@@ -55,6 +55,7 @@ var run_time := 0.0
 var win_time := 0.0
 var flap := 0.0
 # ---- juice ----
+const CAM_ZOOM := 4.0   # see _build_camera: 1920x1080 base / 4 = the 480x270 framing
 var shake := 0.0
 var sfx_stick: AudioStreamPlayer
 var sfx_hop: AudioStreamPlayer
@@ -64,7 +65,7 @@ var sfx_eat: AudioStreamPlayer
 var freecam: Camera2D
 var free_mode := false
 var free_was := false
-var free_zoom := 1.0
+var free_zoom := CAM_ZOOM   # start matched to the play camera so F does not jump scale
 # ---- dev level-design workbench (src/dev/DevTools.gd); null in a release build ----
 var dev: Node2D = null
 # ---- level decoration ----
@@ -156,6 +157,10 @@ func _build_camera() -> void:
 	# the eye cannot resolve at 144 Hz, while sub-pixel crawl is visible at rest.
 	cam = Camera2D.new()
 	cam.position_smoothing_enabled = false
+	# zoom 4 against the 1920x1080 base reproduces the old 480x270 framing exactly
+	# (1080/4 = 270 world px of height), so the world looks the same while the
+	# camera can now step in quarter-world-pixels instead of whole ones.
+	cam.zoom = Vector2(CAM_ZOOM, CAM_ZOOM)
 	add_child(cam)
 	cam.make_current()
 	# detached free-cam lives on the scene root (god-mode inspection)
@@ -168,17 +173,17 @@ func _build_ui() -> void:
 	layer.layer = 2                  # above the foreground atmosphere
 	add_child(layer)
 	label = Label.new()
-	label.position = Vector2(6, 4)
-	label.add_theme_font_size_override("font_size", 6)
+	label.position = Vector2(24, 16)
+	label.add_theme_font_size_override("font_size", 23)
 	label.add_theme_color_override("font_color", Color.WHITE)
 	layer.add_child(label)
 	gimmick_banner = Label.new()
 	gimmick_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	gimmick_banner.position = Vector2(-64, 25)
+	gimmick_banner.position = Vector2(-256, 100)
 	gimmick_banner.add_theme_color_override("font_color", Color(1, 0.95, 0.7))
 	gimmick_banner.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
-	gimmick_banner.add_theme_constant_override("outline_size", 2)
-	gimmick_banner.add_theme_font_size_override("font_size", 9)
+	gimmick_banner.add_theme_constant_override("outline_size", 8)
+	gimmick_banner.add_theme_font_size_override("font_size", 34)
 	layer.add_child(gimmick_banner)
 
 # ---- procedural SFX (no asset files) ----
@@ -409,8 +414,8 @@ func _freecam_update(delta: float) -> void:
 	if Input.is_action_pressed("move_down"):  v.y += 1.0
 	# pan speed scales inversely with zoom so it feels constant on screen
 	freecam.position += v * (423.076923 * delta / free_zoom)
-	if Input.is_action_pressed("zoom_in"):  free_zoom = minf(free_zoom * (1.0 + delta * 1.6), 4.0)
-	if Input.is_action_pressed("zoom_out"): free_zoom = maxf(free_zoom * (1.0 - delta * 1.6), 0.06)
+	if Input.is_action_pressed("zoom_in"):  free_zoom = minf(free_zoom * (1.0 + delta * 1.6), 16.0)
+	if Input.is_action_pressed("zoom_out"): free_zoom = maxf(free_zoom * (1.0 - delta * 1.6), 0.24)
 	freecam.zoom = Vector2(free_zoom, free_zoom)
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -425,9 +430,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			free_zoom = minf(free_zoom * 1.12, 4.0)
+			free_zoom = minf(free_zoom * 1.12, 16.0)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			free_zoom = maxf(free_zoom * 0.88, 0.06)
+			free_zoom = maxf(free_zoom * 0.88, 0.24)
 		freecam.zoom = Vector2(free_zoom, free_zoom)
 
 func _draw_milestones() -> void:
@@ -634,7 +639,12 @@ func _pixel_line_dotted(from: Vector2, dir: Vector2, length: float, col: Color, 
 func _track_camera() -> void:
 	if not cam or not player:
 		return
-	cam.global_position = (player.global_position as Vector2).round()
+	# Snap in VIEWPORT pixels, not world pixels. One viewport pixel is 1/zoom of a
+	# world pixel, so at zoom 4 the camera steps a quarter of a world pixel -- which
+	# is exactly one device pixel at the 1920x1080 base. Rounding in WORLD pixels (as
+	# this did when the base was 480x270) moved the screen 4 device pixels a step.
+	var z: float = cam.zoom.x
+	cam.global_position = ((player.global_position as Vector2) * z).round() / z
 
 # Camera shake, on the PHYSICS clock (it used to decay in _process, so the shake
 # ladder was frame-rate dependent). Amplitudes are the exact x 5/13 values, NOT

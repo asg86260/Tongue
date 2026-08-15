@@ -65,8 +65,10 @@ extends Resource
 # The reel is a fixed-DURATION ease-out, not a fixed speed: grab_len runs
 # pull_from -> pull_target over pull_time on 1-(1-t)^3. Constant speed started at
 # full pelt and stopped dead, which read as a snap. 0.18 s = 26 ticks at 144 Hz:
-# long enough to see the haul, short enough to still be a yank.
-@export var pull_time: float = 0.18           # T - seconds for the pull to complete
+# 0.38 s = 55 ticks. Was 0.18, which the owner still read as snappy: the ease
+# fixed the abrupt STOP but the whole motion was over in a fifth of a second, so
+# it registered as an event rather than a movement.
+@export var pull_time: float = 0.38           # T - seconds for the pull to complete
 # 24 px = 1.5 cells, against a body radius of 7: the frog still hangs 17 px clear
 # of the anchor. It was 40 px, which EXCEEDED short grabs outright -- a 30 px grab
 # got a pull_target of 40, i.e. longer than the rope, so it reeled nothing at all.

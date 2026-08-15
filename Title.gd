@@ -27,21 +27,21 @@ func _ready() -> void:
 	_menu.add_child(center)
 
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 4)
-	box.custom_minimum_size = Vector2(148, 0)
+	box.add_theme_constant_override("separation", 16)
+	box.custom_minimum_size = Vector2(592, 0)
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	center.add_child(box)
 
-	box.add_child(Ui.wordmark("TONGUE", 36))
-	box.add_child(Ui.tongue_rule(96))
+	box.add_child(Ui.wordmark("TONGUE", 140))
+	box.add_child(Ui.tongue_rule(384))
 
-	var sub := Ui.text("swing the tower. tongue the fly at the top.", Ui.MIST, 7)
+	var sub := Ui.text("swing the tower. tongue the fly at the top.", Ui.MIST, 26)
 	box.add_child(sub)
 
 	box.add_child(_stats_label())
 
 	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0, 6)
+	spacer.custom_minimum_size = Vector2(0, 24)
 	box.add_child(spacer)
 
 	_add(box, Ui.button("Play", Ui.MOSS), _play)
@@ -55,7 +55,7 @@ func _stats_label() -> Label:
 	else:
 		var t := "—" if Save.best_time <= 0.0 else "%.2fs" % Save.best_time
 		s = "best  %dm     time  %s     flies  %d" % [Save.best_height, t, Save.flies_found]
-	return Ui.text(s, Ui.AMBER, 6)
+	return Ui.text(s, Ui.AMBER, 23)
 
 func _add(box: VBoxContainer, b: Button, cb: Callable) -> void:
 	b.pressed.connect(cb)

@@ -21,8 +21,17 @@ MCPBridge="*res://MCPBridge.gd"
 
 [display]
 
-window/size/viewport_width=480
-window/size/viewport_height=270
+; 1920x1080 BASE, with the camera at zoom 4 (Game._build_camera), which keeps the
+; framing and the apparent pixel size identical to the old 480x270 + zoom 1 while
+; rendering at native resolution. Why: at 480x270 upscaled 4x, ONE camera pixel-
+; step moved the screen 4 device pixels, so even perfectly snapped motion jumped in
+; visible chunks -- that is the "camera jitter" that survived snapping. At 1920x1080
+; a step is 1 device pixel. Text also rasterises at native size instead of being
+; drawn 6 px tall and blown up.
+; World-space is untouched by this: visible half-height is 270/2 = 135 world px
+; before and 1080/4/2 = 135 after.
+window/size/viewport_width=1920
+window/size/viewport_height=1080
 window/stretch/mode="canvas_items"
 window/stretch/scale_mode="integer"
 
@@ -105,9 +114,9 @@ common/physics_jitter_fix=0.0
 2d/solver/contact_recycle_radius=0.384615
 2d/solver/contact_max_separation=0.576923
 2d/solver/contact_max_allowed_penetration=0.115385
-# OFF deliberately. Godot 4.7 exposes no way to read an interpolated 2D transform
-# from script, so interpolation makes a pixel-snapped camera impossible -- and
-# measured sub-pixel camera crawl is far more visible than 144 Hz sampling.
+; OFF deliberately. Godot 4.7 exposes no way to read an interpolated 2D transform
+; from script, so interpolation makes a pixel-snapped camera impossible -- and
+; measured sub-pixel camera crawl is far more visible than 144 Hz sampling.
 common/physics_interpolation=false
 
 [rendering]
