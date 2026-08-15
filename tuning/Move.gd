@@ -41,17 +41,35 @@ extends Resource
 # conversions of any pre-rescale number. Applied as an explicit clamp on vy in
 # _integrate_forces, i.e. AFTER the engine integrates — never by raising
 # linear_damp, which is isotropic and would re-time every swing.
-# ---- THE LATCH PULL-IN (restored 2026-08-15 from playtest) ----
-# When the tongue bites, the rope REELS ITSELF IN to `pull_factor` of the length
-# it grabbed at, over `pull_speed`. The rope is rigid the whole time -- this
-# shortens grab_len, it never stretches. Shortening a rope under tension is
-# parametric pumping: it ADDS energy, unlike the spring it replaced, which stored
-# the pump as stretch and let the radial damper eat it.
-# pull_factor 0.82 is deliberately gentler than the old spring's 0.60: at 0.60 a
-# long grab hauled you two thirds of the way to the anchor and killed the arc.
-@export var pull_factor: float = 0.82         # - fraction of grab length to reel to
-@export var pull_speed: float = 260.0         # L*T^-1 px/s the rope shortens after a latch
-@export var pull_len_min: float = 40.0        # L - 2.5 cells; never reel shorter than this
+# ---- THE LATCH PULL-IN (restored 2026-08-15, strengthened + capped 2026-08-15) ----
+# When the tongue bites, the rope REELS ITSELF IN, shortening grab_len at
+# `pull_speed`. The rope is rigid the whole time -- this shortens the rope, it
+# never stretches. Shortening a rope under tension is parametric pumping: it ADDS
+# energy, unlike the spring it replaced, which stored the pump as stretch and let
+# the radial damper eat it.
+#
+# THE PULL IS PROPORTIONAL BUT CAPPED, which is what makes the grab a decision:
+#     reel = min((1 - pull_factor) * grab_len, pull_max)
+# so a CLOSE grab hauls you proportionally more, and a LONG grab buys reach but a
+# smaller share of haul, because the cap binds. The cap starts binding at
+#     grab_len > pull_max / (1 - pull_factor) = 40 / 0.30 = 133.3 px (8.3 cells),
+# i.e. across roughly the top sixth of MAX_LEN (153.85). Below that the pull is
+# purely proportional.
+#
+# pull_factor was 0.82 when the pull-in was first restored and the owner asked for
+# more; 0.70 is that increase, with pull_max added so a max-range grab cannot haul
+# you a third of the way to the anchor and kill the arc you just built. The old
+# spring's 0.60 with no cap is exactly the failure being avoided.
+@export var pull_factor: float = 0.70         # - reel toward this fraction of grab length
+@export var pull_max: float = 40.0            # L - 2.5 cells = 1 m; hard cap on reel DISTANCE
+@export var pull_speed: float = 300.0         # L*T^-1 px/s the rope shortens after a latch
+# 24 px = 1.5 cells, against a body radius of 7: the frog still hangs 17 px clear
+# of the anchor. It was 40 px, which EXCEEDED short grabs outright -- a 30 px grab
+# got a pull_target of 40, i.e. longer than the rope, so it reeled nothing at all.
+# Everything under 57 px lost some or all of its pull, which is backwards: a close
+# grab is exactly the one that should haul proportionally more. At 24 the full
+# proportional pull now applies from 34 px (2.1 cells) up.
+@export var pull_len_min: float = 24.0        # L - 1.5 cells; never reel shorter than this
 
 @export var v_term: float = 1200.0            # L·T⁻¹ — 30 m/s normal terminal
 # v_term_dive and dive_gravity_scale retired 2026-08-15 with the dive verb.

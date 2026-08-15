@@ -639,7 +639,10 @@ func _physics_process(delta: float) -> void:
 				elif tlen >= d:    # tip reached the target -> now it sticks
 					grab_len = d
 					rest_len = grab_len
-					pull_target = maxf(d * MOVE.pull_factor, MOVE.pull_len_min)
+					# Proportional pull, capped in absolute distance: a close grab
+					# hauls proportionally more, a long grab buys reach instead.
+					var reel: float = minf((1.0 - MOVE.pull_factor) * d, MOVE.pull_max)
+					pull_target = maxf(d - reel, MOVE.pull_len_min)
 					attached = true
 					attach_t = 0.0       # start the Ruins crumble clock for this grip
 					tstate = 2

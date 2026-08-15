@@ -35,7 +35,12 @@ func _run() -> void:
 	p.anchor = p.global_position + Vector2(0, -120.0)
 	p.grab_len = 120.0
 	p.rest_len = 120.0
-	p.pull_target = 120.0 * 0.82
+	var move: Resource = MoveTuning.new()
+	# the same arithmetic Player._physics_process runs on attach -- computed, never
+	# copied, so a pull retune moves the expectation with it instead of failing
+	var reel: float = minf((1.0 - move.pull_factor) * 120.0, move.pull_max)
+	var want: float = maxf(120.0 - reel, move.pull_len_min)
+	p.pull_target = want
 	p.attached = true
 	p.tstate = 2
 	p.tlen = 120.0
@@ -57,12 +62,11 @@ func _run() -> void:
 		await process_frame
 	print("  _draw ok, tongue in flight")
 	# L63: the rope must have reeled itself in, and it must be RIGID at rest there.
-	var move: Resource = MoveTuning.new()
-	var want: float = 120.0 * move.pull_factor
 	var ok := absf(p.grab_len - want) < 0.01
 	print("  L63 pull-in: grab_len %.2f, want %.2f -- %s" % [p.grab_len, want, "ok" if ok else "FAIL"])
 	if not ok:
 		printerr("FAIL: latch pull-in did not reel the rope")
 		quit(1)
+		return          # quit() is deferred to end of frame; without this, PASS prints anyway
 	print("PASS")
 	quit(0)
