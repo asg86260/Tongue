@@ -665,7 +665,14 @@ func _physics_process(delta: float) -> void:
 					# Proportional pull, capped in absolute distance: a close grab
 					# hauls proportionally more, a long grab buys reach instead.
 					var reel: float = minf((1.0 - MOVE.pull_factor) * d, MOVE.pull_max)
-					pull_target = maxf(d - reel, MOVE.pull_len_min)
+					# THE PULL MAY ONLY EVER SHORTEN THE ROPE. Clamping the floor to
+					# `d` matters: a grab closer than pull_len_min used to set a
+					# target LONGER than the rope, and since the pull is a lerp it
+					# then paid the rope out and shoved the frog away from a close
+					# anchor -- read as "there is a minimum length to the tongue".
+					# There is no minimum: grab something 6 px away and the rope is
+					# 6 px. pull_len_min only caps how far a pull may reel IN.
+					pull_target = clampf(d - reel, minf(MOVE.pull_len_min, d), d)
 					pull_from = d
 					pull_t = 0.0
 					attached = true
