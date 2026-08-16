@@ -639,12 +639,19 @@ func _pixel_line_dotted(from: Vector2, dir: Vector2, length: float, col: Color, 
 func _track_camera() -> void:
 	if not cam or not player:
 		return
-	# Snap in VIEWPORT pixels, not world pixels. One viewport pixel is 1/zoom of a
-	# world pixel, so at zoom 4 the camera steps a quarter of a world pixel -- which
-	# is exactly one device pixel at the 1920x1080 base. Rounding in WORLD pixels (as
-	# this did when the base was 480x270) moved the screen 4 device pixels a step.
-	var z: float = cam.zoom.x
-	cam.global_position = ((player.global_position as Vector2) * z).round() / z
+	# Snap in DEVICE pixels, not world pixels and not base pixels. One base pixel is
+	# 1/zoom of a world pixel, so at zoom 4 the camera steps a quarter of a world
+	# pixel. Rounding in WORLD pixels (as this did when the base was 480x270) moved
+	# the screen 4 device pixels a step.
+	#
+	# But a base pixel is only a device pixel when the stretch factor is exactly 1,
+	# and since the stretch is fractional (project.godot) it is 1.333 on a 1440p
+	# screen and 0.833 in the default window. get_screen_transform() carries that
+	# live factor, so folding it in keeps the step at one real pixel on every
+	# monitor -- which is the whole point of snapping.
+	var s: float = get_viewport().get_screen_transform().get_scale().x
+	var step: float = cam.zoom.x * (s if s > 0.0 else 1.0)
+	cam.global_position = ((player.global_position as Vector2) * step).round() / step
 
 # Camera shake, on the PHYSICS clock (it used to decay in _process, so the shake
 # ladder was frame-rate dependent). Amplitudes are the exact x 5/13 values, NOT

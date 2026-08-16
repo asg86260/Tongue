@@ -87,6 +87,63 @@ static func card_box() -> StyleBoxFlat:
 	s.set_content_margin_all(48)
 	return s
 
+# A settings dropdown. Styled off the same slab as `button` so a row of controls
+# reads as one family; the popup gets its own flat slate so it does not inherit
+# Godot's default rounded grey.
+static func option(accent := MOSS) -> OptionButton:
+	var o := OptionButton.new()
+	o.focus_mode = Control.FOCUS_ALL
+	o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	o.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	o.add_theme_font_size_override("font_size", 24)
+	o.add_theme_color_override("font_color", BONE)
+	o.add_theme_color_override("font_hover_color", accent)
+	o.add_theme_color_override("font_focus_color", accent)
+	o.add_theme_color_override("font_pressed_color", accent)
+	var slab := func(bg: Color, border: Color) -> StyleBoxFlat:
+		var s := _box(bg, border, 8, 6)
+		s.content_margin_left = 18
+		s.content_margin_right = 18
+		return s
+	o.add_theme_stylebox_override("normal", slab.call(PANEL, MOSS_DIM))
+	o.add_theme_stylebox_override("hover", slab.call(PANEL_HI, accent))
+	o.add_theme_stylebox_override("pressed", slab.call(PANEL_LO, accent))
+	o.add_theme_stylebox_override("focus", slab.call(Color(0, 0, 0, 0), accent))
+
+	var pop := o.get_popup()
+	pop.add_theme_font_size_override("font_size", 24)
+	pop.add_theme_color_override("font_color", BONE)
+	pop.add_theme_color_override("font_hover_color", accent)
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = PANEL_LO
+	panel.set_corner_radius_all(0)
+	panel.set_border_width_all(3)
+	panel.border_color = MOSS_DIM
+	panel.set_content_margin_all(6)
+	pop.add_theme_stylebox_override("panel", panel)
+	var hover := StyleBoxFlat.new()
+	hover.bg_color = PANEL_HI
+	hover.set_corner_radius_all(0)
+	pop.add_theme_stylebox_override("hover", hover)
+	return o
+
+# A left-aligned section header for settings groups (DISPLAY / AUDIO).
+static func section(title: String) -> Label:
+	var l := Label.new()
+	l.text = title
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	l.add_theme_font_size_override("font_size", 20)
+	l.add_theme_color_override("font_color", AMBER)
+	return l
+
+# A hairline divider that fills its container's width.
+static func divider(col := MOSS_DIM) -> Control:
+	var r := ColorRect.new()
+	r.color = col
+	r.custom_minimum_size = Vector2(0, 2)
+	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return r
+
 # A thin tongue-pink rule — the signature mark under the wordmark.
 static func tongue_rule(width: int) -> Control:
 	var r := ColorRect.new()

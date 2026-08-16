@@ -32,8 +32,26 @@ MCPBridge="*res://MCPBridge.gd"
 ; before and 1080/4/2 = 135 after.
 window/size/viewport_width=1920
 window/size/viewport_height=1080
+; The WINDOW opens smaller than the base so it fits a 1080p desktop, whose usable
+; height is ~1032 px. A 1920x1080 window on a 1080p screen got silently shrunk by
+; the OS, which is half of why the framing looked wrong. Stretch scales the base
+; down to fit, so this costs nothing but sharpness on a small window.
+window/size/window_width_override=1600
+window/size/window_height_override=900
 window/stretch/mode="canvas_items"
-window/stretch/scale_mode="integer"
+; FRACTIONAL, not integer. `integer` floors the stretch factor and clamps it at 1,
+; so every screen that is not an exact multiple of 1920x1080 drew the game at 1:1
+; in the middle of the display: on a 2560x1440 monitor the whole UI rendered at 75%
+; size marooned in a field of background, and on a 1080p desktop (usable height
+; 1032) the bottom of the frame was cropped. Fractional scales the 1920x1080 base
+; to fill whatever it is given, so the framing is identical on every monitor.
+; The cost -- a non-integer device-pixel size for a source texel -- is paid back by
+; Game._track_camera, which snaps the camera in DEVICE pixels using the live stretch
+; factor rather than assuming 1 base px == 1 device px.
+window/stretch/scale_mode="fractional"
+; `keep` letterboxes rather than revealing more world on an ultrawide: every player
+; sees exactly the same slice of tower, which matters for a climb that is timed.
+window/stretch/aspect="keep"
 
 [editor_plugins]
 

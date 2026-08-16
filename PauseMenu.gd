@@ -10,6 +10,7 @@ const TITLE_PATH := "res://Title.tscn"
 
 var _root: Control
 var _settings: Control = null
+var _resume_btn: Button
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS   # keep working while the tree is paused
@@ -41,7 +42,8 @@ func _ready() -> void:
 
 	box.add_child(Ui.heading("PAUSED", Ui.MOSS, 42))
 
-	_add(box, Ui.button("Resume"), _resume)
+	_resume_btn = Ui.button("Resume")
+	_add(box, _resume_btn, _resume)
 	_add(box, Ui.button("Restart"), _restart)
 	_add(box, Ui.button("Settings"), _open_settings)
 	_add(box, Ui.button("Quit to Title", Ui.TONGUE), _quit_to_title)
@@ -63,6 +65,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _pause() -> void:
 	visible = true
 	get_tree().paused = true
+	_resume_btn.grab_focus()   # keyboard/gamepad needs a starting point each time
 
 func _resume() -> void:
 	visible = false
@@ -82,6 +85,7 @@ func _open_settings() -> void:
 func _on_settings_closed() -> void:
 	_settings = null
 	_root.visible = true
+	_resume_btn.grab_focus()
 
 func _quit_to_title() -> void:
 	get_tree().paused = false

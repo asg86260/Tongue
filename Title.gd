@@ -9,9 +9,12 @@ const GAME_PATH := "res://Main.tscn"
 
 var _menu: Control
 var _settings: Control = null
+var _play_btn: Button
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	# ...AND_OFFSETS: in `_ready` the node is already in the tree, and the plain
+	# set_anchors_preset preserves the existing rect rather than filling the parent.
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var bg := ColorRect.new()
 	bg.color = Ui.INK
@@ -44,9 +47,28 @@ func _ready() -> void:
 	spacer.custom_minimum_size = Vector2(0, 24)
 	box.add_child(spacer)
 
-	_add(box, Ui.button("Play", Ui.MOSS), _play)
+	_play_btn = Ui.button("Play", Ui.MOSS)
+	_add(box, _play_btn, _play)
 	_add(box, Ui.button("Settings", Ui.MOSS), _open_settings)
 	_add(box, Ui.button("Quit", Ui.TONGUE), _quit)
+
+	# The menu is fully keyboard/gamepad drivable, so something must start focused
+	# or the first arrow-key press does nothing and the menu reads as mouse-only.
+	_play_btn.grab_focus()
+
+	_menu.add_child(_corner_hint())
+
+func _corner_hint() -> Control:
+	var l := Ui.text("F11  fullscreen", Ui.MIST, 20)
+	l.modulate = Color(1, 1, 1, 0.55)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	l.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	# offsets are in BASE pixels (1920x1080), which the stretch scales for us
+	l.offset_left = -280
+	l.offset_top = -52
+	l.offset_right = -28
+	l.offset_bottom = -20
+	return l
 
 func _stats_label() -> Label:
 	var s: String
@@ -76,3 +98,4 @@ func _open_settings() -> void:
 func _on_settings_closed() -> void:
 	_settings = null
 	_menu.visible = true
+	_play_btn.grab_focus()   # focus died with the overlay; put it back on the menu

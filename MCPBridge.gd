@@ -4,17 +4,28 @@ extends Node
 ## Commands: screenshot, click, key, action_press, mouse_move, seq,
 ## get_tree, get_property, set_property, call
 
-const BASE := "C:/Users/asg86/AppData/Local/Temp/godot_mcp"
-const SCREENSHOT_PATH := BASE + "/screenshot.png"
-const COMMAND_PATH := BASE + "/command.json"
-const RESPONSE_PATH := BASE + "/response.json"
+const DEFAULT_BASE := "C:/Users/asg86/AppData/Local/Temp/godot_mcp"
 const POLL_INTERVAL := 0.25   # command-file stat is disk I/O — don't do it per frame
+
+# `-- --mcp-dir=<path>` gives this instance its own channel. Two copies of the game
+# sharing the default directory race for the same command file, so whichever polls
+# first eats the command -- which silently answers the wrong window.
+var BASE := DEFAULT_BASE
+var SCREENSHOT_PATH := DEFAULT_BASE + "/screenshot.png"
+var COMMAND_PATH := DEFAULT_BASE + "/command.json"
+var RESPONSE_PATH := DEFAULT_BASE + "/response.json"
 
 var _poll_timer := 0.0
 var _busy := false
 
 func _ready():
 	process_mode = Node.PROCESS_MODE_ALWAYS  # keep the bridge alive while the game is paused
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--mcp-dir="):
+			BASE = arg.trim_prefix("--mcp-dir=")
+	SCREENSHOT_PATH = BASE + "/screenshot.png"
+	COMMAND_PATH = BASE + "/command.json"
+	RESPONSE_PATH = BASE + "/response.json"
 	DirAccess.make_dir_recursive_absolute(BASE)
 	if FileAccess.file_exists(COMMAND_PATH):
 		DirAccess.remove_absolute(COMMAND_PATH)
