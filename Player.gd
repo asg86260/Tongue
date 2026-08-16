@@ -52,26 +52,26 @@ const FROG_DIR := "res://assets/FROGLET_16x16_Sprite/green/PNG/"
 # stated in two places. See that file for the dimension of every key.
 const MOVE := preload("res://tuning/move_base.tres")
 
-# ---- THE HITBOX (T1 ruling 6) ----
-# A 14x14 axis-aligned box with its four corners cut at CHAMFER px, as an
-# 8-point convex hull. Replaces the frictionless r7 circle. HALF-EXTENTS ARE
-# EXACTLY BODY_RADIUS on both axes, which is what keeps §4.5.2's shaft
-# arithmetic (x_wall_band = 12.0 - 0.175) valid without re-deriving it.
-#   flat bottom -> landing and standing on a lip is predictable (the complaint)
-#   flat sides  -> stable wall slides
-#   cut corners -> swings still SHED off platform corners instead of snagging,
-#                  which Player.gd's friction 0.0 and L13's "no wall cling"
-#                  both depend on. Friction STAYS 0.0.
-const CHAMFER := 3.0         # L — corner cut, on the pixel grid. 3√2 = 4.243 px of bevel.
-const BODY_HULL := [                                 # -> PackedVector2Array in _ready
-	Vector2(-BODY_RADIUS + CHAMFER, -BODY_RADIUS),   # top edge, left end
-	Vector2( BODY_RADIUS - CHAMFER, -BODY_RADIUS),   # top edge, right end
-	Vector2( BODY_RADIUS, -BODY_RADIUS + CHAMFER),   # right edge, top end
-	Vector2( BODY_RADIUS,  BODY_RADIUS - CHAMFER),   # right edge, bottom end
-	Vector2( BODY_RADIUS - CHAMFER,  BODY_RADIUS),   # bottom edge, right end
-	Vector2(-BODY_RADIUS + CHAMFER,  BODY_RADIUS),   # bottom edge, left end
-	Vector2(-BODY_RADIUS,  BODY_RADIUS - CHAMFER),   # left edge, bottom end
-	Vector2(-BODY_RADIUS, -BODY_RADIUS + CHAMFER),   # left edge, top end
+# ---- THE HITBOX ----
+# A plain 14x14 axis-aligned SQUARE. Half-extents are exactly BODY_RADIUS on
+# both axes, which keeps §4.5.2's shaft arithmetic (x_wall_band = 12.0 - 0.175)
+# valid without re-deriving it.
+# It used to be that box with its four corners chamfered 3 px (T1 ruling 6).
+# The chamfer was there to make swings SHED off platform corners, but a 45-degree
+# facet has exactly one normal, so a tile's exposed corner meeting it kicked the
+# body 2-3 cells sideways out of its column (tests/collision_cases.gd case A3),
+# and which of the eight facets you hit was unpredictable by eye. A square has
+# four normals, all axis-aligned: what you see is what you collide with. That
+# predictability is worth more than corner-shedding — if snagging shows up, fix
+# it with friction/velocity, not with the shape.
+const SOLE_INSET := 0.5      # L — how far inside the hull edge is_grounded()'s outer
+                             # rays sit, so they are never flush with a tile plane
+const CHAMFER := 0.0         # L — kept at 0 so the fixtures that print it still read
+const BODY_HULL := [                    # the square, CCW — drawn by DebugDraw, swept by tests
+	Vector2(-BODY_RADIUS, -BODY_RADIUS),   # top-left
+	Vector2( BODY_RADIUS, -BODY_RADIUS),   # top-right
+	Vector2( BODY_RADIUS,  BODY_RADIUS),   # bottom-right
+	Vector2(-BODY_RADIUS,  BODY_RADIUS),   # bottom-left
 ]
 const ANCHOR_CAPTURE_R := 6.0  # L — fallback capture radius when a knob declares none
                                # (World's default). L43's per-class capture_r is T1 step 6b.
@@ -165,15 +165,12 @@ func _ready() -> void:
 	max_contacts_reported = 4
 	contact_monitor = true
 	var cs := CollisionShape2D.new()
-	# the chamfered box (T1 ruling 6). BODY_HULL is ALREADY a convex polygon in
-	# consistent winding, so it is assigned directly: set_point_cloud ran
-	# Geometry2D.convex_hull over it, which returns a CLOSED polygon and gave the
-	# octagon a 9th point — a duplicate of the first, i.e. one zero-length edge in
-	# the solver. Measured: set_point_cloud -> 9 points, set_points -> the same 8
-	# in the same cyclic order and the same winding. The winding of BODY_HULL is
-	# now load-bearing, which is why the list is ordered and commented.
-	var shape := ConvexPolygonShape2D.new()
-	shape.points = PackedVector2Array(BODY_HULL)
+	# A RectangleShape2D, not a 4-point ConvexPolygonShape2D: same square, but the
+	# solver has a dedicated box-vs-box path for it and there is no winding to get
+	# wrong. BODY_HULL stays the one description of that square for the debug
+	# overlay and the fixtures to read.
+	var shape := RectangleShape2D.new()
+	shape.size = Vector2(BODY_RADIUS * 2.0, BODY_RADIUS * 2.0)
 	cs.shape = shape
 	add_child(cs)
 	_build_frog()
@@ -271,16 +268,16 @@ func is_grounded() -> bool:
 	# ray extension PINNED to 3 (naive 7 x 5/13 = 2.692308). It reaches 0.625 cells
 	# below the centre against 0.600962 pre, so this test fires ~0.29 ticks earlier
 	# on descent — which is why airtime is gated on the centre plane, not on this.
-	# Still correct against the chamfered box: the hull's flat bottom sits at
-	# +BODY_RADIUS and spans x = ±(BODY_RADIUS − CHAMFER), so x = 0 is on the sole
-	# and the ray clears the body's base by the same 3 px it did under the circle.
-	# THREE RAYS, NOT ONE: centre, then each edge of the sole (2026-08-15).
+	# Correct against the square: the flat bottom sits at +BODY_RADIUS and spans
+	# the full x = ±BODY_RADIUS, so x = 0 is on the sole and the ray clears the
+	# body's base by the same 3 px it did under the circle.
+	# THREE RAYS, NOT ONE: centre, then each end of the sole (2026-08-15).
 	# A single centre ray misses when you are stood on a tile CORNER with most of
-	# the sole overhanging, so the game called you airborne, ground control never
-	# engaged, and a frictionless chamfer slid you straight off. That is the
-	# "slipping off corners" report. The sole spans x = +/-(BODY_RADIUS - CHAMFER),
-	# so those are the outermost points that can actually be supported.
-	var sole: float = BODY_RADIUS - CHAMFER
+	# the sole overhanging, so the game called you airborne and ground control
+	# never engaged — the "slipping off corners" report. The sole now runs the
+	# whole width, so the outer rays sit a hair INSIDE it (SOLE_INSET): a ray
+	# exactly on the edge plane is a coin flip against the tile it is flush with.
+	var sole: float = BODY_RADIUS - SOLE_INSET
 	for dx: float in [0.0, -sole, sole]:
 		var o := from + Vector2(dx, 0.0)
 		var q := PhysicsRayQueryParameters2D.create(o, o + Vector2(0, BODY_RADIUS + 3.0), 1)
